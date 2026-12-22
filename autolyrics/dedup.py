@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -35,27 +36,37 @@ class DuplicateIndex:
         with self._lock, self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             duplicate = connection.execute(
-                """SELECT sha256, processed_path FROM processed_tracks
+                """SELECT sha256, processed_path, state, job_id FROM processed_tracks
                    WHERE sha256 = ? AND state IN ('done', 'pending') LIMIT 1""",
                 (digest,),
             ).fetchone()
             match_kind = "sha256" if duplicate is not None else None
             if duplicate is None and metadata.isrc:
                 duplicate = connection.execute(
-                    """SELECT sha256, processed_path FROM processed_tracks
+                    """SELECT sha256, processed_path, state, job_id FROM processed_tracks
                        WHERE isrc = ? AND state IN ('done', 'pending') LIMIT 1""",
                     (metadata.isrc,),
                 ).fetchone()
                 match_kind = "isrc" if duplicate is not None else match_kind
             if duplicate is None and identity_key and metadata.duration is not None:
                 duplicate = connection.execute(
-                    """SELECT sha256, processed_path FROM processed_tracks
+                    """SELECT sha256, processed_path, state, job_id FROM processed_tracks
                        WHERE identity_key = ? AND state IN ('done', 'pending')
                          AND duration IS NOT NULL AND ABS(duration - ?) <= 2.5
                        LIMIT 1""",
                     (identity_key, metadata.duration),
                 ).fetchone()
                 match_kind = "metadata" if duplicate is not None else match_kind
+
+            if (
+                duplicate is not None
+                and duplicate["state"] == "pending"
+                and duplicate["job_id"] != job_id
+            ):
+                # A different in-flight task owns this reservation. Do not copy
+                # an unfinished result or overwrite its reservation.
+                connection.commit()
+                return "", False, None, "pending"
 
             if duplicate is not None:
                 previous_path_text = duplicate["processed_path"]
@@ -144,6 +155,11 @@ class DuplicateIndex:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=NORMAL")
+        connection.execute("PRAGMA secure_delete=ON")
+        try:
+            os.chmod(self.database_path, 0o600)
+        except OSError:
+            pass
         return connection
 
     def _initialize(self) -> None:

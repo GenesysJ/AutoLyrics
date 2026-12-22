@@ -92,3 +92,39 @@ def test_job_history_is_isolated_between_users(tmp_path: Path) -> None:
     assert store.get("alice-job", "bob") is None
     assert [job.job_id for job in store.list_for_user("alice")] == ["alice-job"]
     assert store.count_active("bob") == 1
+
+
+
+def test_job_admission_reservations_are_atomic_and_released(tmp_path: Path) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+
+    assert store.reserve_slot("alice", max_per_user=1, max_total=2) is None
+    assert store.reserve_slot("alice", max_per_user=1, max_total=2) == "user"
+    assert store.reserve_slot("bob", max_per_user=1, max_total=2) is None
+    assert store.reserve_slot("carol", max_per_user=1, max_total=2) == "global"
+
+    store.release_slot("alice")
+    assert store.reserve_slot("alice", max_per_user=1, max_total=2) is None
+    store.release_slot("alice")
+    store.release_slot("bob")
+
+
+def test_active_jobs_are_expired_at_ten_days(tmp_path: Path) -> None:
+    database = tmp_path / "jobs.sqlite3"
+    workspace = tmp_path / "users" / "alice" / "jobs" / "stuck-job"
+    workspace.mkdir(parents=True)
+    (workspace / "uploaded.mp3").write_bytes(b"unfinished upload")
+    store = JobStore(database)
+    old_date = (datetime.now(UTC) - timedelta(days=11)).isoformat()
+    job = Job(
+        job_id="stuck-job",
+        workspace=workspace,
+        user_id="alice",
+        status="running",
+        created_at=old_date,
+    )
+    store.add(job)
+
+    assert store.prune(keep_days=10, max_jobs_per_user=100) == 1
+    assert store.get("stuck-job", "alice") is None
+    assert not workspace.exists()

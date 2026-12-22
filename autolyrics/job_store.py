@@ -50,6 +50,8 @@ class JobStore:
         self.database_path = database_path
         self.database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._lock = threading.RLock()
+        self._reservations_per_user: dict[str, int] = defaultdict(int)
+        self._reservations_total = 0
         self._initialize()
         self._load_jobs()
 
@@ -83,6 +85,43 @@ class JobStore:
                 and (user_id is None or job.user_id == user_id)
             )
 
+    def reserve_slot(
+        self,
+        user_id: str,
+        *,
+        max_per_user: int,
+        max_total: int,
+    ) -> str | None:
+        """Atomically reserve capacity before accepting a new background job."""
+        with self._lock:
+            active_total = sum(
+                1 for job in self._jobs.values() if job.status in self._ACTIVE_STATUSES
+            )
+            active_user = sum(
+                1
+                for job in self._jobs.values()
+                if job.user_id == user_id and job.status in self._ACTIVE_STATUSES
+            )
+            if active_user + self._reservations_per_user[user_id] >= max_per_user:
+                return "user"
+            if active_total + self._reservations_total >= max_total:
+                return "global"
+            self._reservations_per_user[user_id] += 1
+            self._reservations_total += 1
+            return None
+
+    def release_slot(self, user_id: str) -> None:
+        """Release a previously reserved job slot."""
+        with self._lock:
+            reserved = self._reservations_per_user.get(user_id, 0)
+            if reserved <= 0:
+                return
+            if reserved == 1:
+                self._reservations_per_user.pop(user_id, None)
+            else:
+                self._reservations_per_user[user_id] = reserved - 1
+            self._reservations_total = max(0, self._reservations_total - 1)
+
     def update(self, job_id: str, **changes: Any) -> None:
         with self._lock, self._connection() as connection:
             job = self._jobs.get(job_id)
@@ -96,11 +135,11 @@ class JobStore:
                 setattr(job, key, value)
             self._save(connection, job)
 
-    def append_result(self, job_id: str, result: FileResult) -> None:
+    def append_result(self, job_id: str, result: FileResult) -> bool:
         with self._lock, self._connection() as connection:
             job = self._jobs.get(job_id)
             if job is None or job.status not in self._ACTIVE_STATUSES:
-                return
+                return False
             position = len(job.results)
             self._save_result(connection, job_id, position, result)
             job.results.append(result)
@@ -116,6 +155,7 @@ class JobStore:
             elif result.status in {"error", "unsupported"}:
                 job.errors += 1
             self._save(connection, job)
+            return True
 
     def as_dict(self, job: Job, *, include_results: bool = True) -> dict[str, Any]:
         with self._lock:
@@ -136,16 +176,22 @@ class JobStore:
         cutoff = datetime.now(UTC) - timedelta(days=keep_days)
         removed: list[Job] = []
         with self._lock, self._connection() as connection:
-            terminal = [job for job in self._jobs.values() if job.status in self._TERMINAL_STATUSES]
+            expired = [
+                job
+                for job in self._jobs.values()
+                if _parse_datetime(job.created_at) < cutoff
+            ]
+            remove_ids = {job.job_id for job in expired}
+            terminal = [
+                job
+                for job in self._jobs.values()
+                if job.status in self._TERMINAL_STATUSES and job.job_id not in remove_ids
+            ]
             terminal.sort(key=lambda item: _parse_datetime(item.created_at))
-            remove_ids = {
-                job.job_id for job in terminal if _parse_datetime(job.created_at) < cutoff
-            }
 
             by_user: dict[str, list[Job]] = defaultdict(list)
             for job in terminal:
-                if job.job_id not in remove_ids:
-                    by_user[job.user_id].append(job)
+                by_user[job.user_id].append(job)
 
             for user_jobs in by_user.values():
                 excess = len(user_jobs) - max_jobs_per_user
@@ -170,6 +216,7 @@ class JobStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=NORMAL")
             connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA secure_delete=ON")
             try:
                 os.chmod(self.database_path, 0o600)
             except OSError:
