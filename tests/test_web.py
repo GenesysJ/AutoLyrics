@@ -272,7 +272,6 @@ def test_streaming_upload_limit_rejects_body_without_content_length() -> None:
     assert headers["x-content-type-options"] == "nosniff"
 
 
-
 def test_authentication_json_body_limit_rejects_oversized_registration_payload() -> None:
     sent = []
     messages = [
