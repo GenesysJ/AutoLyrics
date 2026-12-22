@@ -50,7 +50,7 @@ from autolyrics.auth import (
 from autolyrics.config import settings
 from autolyrics.dedup import DuplicateIndex
 from autolyrics.job_store import Job, JobStore
-from autolyrics.models import ProcessingOptions
+from autolyrics.models import FileResult, ProcessingOptions
 from autolyrics.processor import LyricsProcessor
 
 LOGGER = logging.getLogger(__name__)
@@ -548,7 +548,7 @@ def _run_job(
     output_path = workspace / output_filename
     processor: LyricsProcessor | None = None
     try:
-        user_settings = __import__("dataclasses").replace(settings, data_dir=user_data_dir)
+        user_settings = replace(settings, data_dir=user_data_dir)
         processor = LyricsProcessor(user_settings)
         audio_count = sum(
             1 for path in input_dir.rglob("*") if path.is_file() and is_audio_file(path)
@@ -559,7 +559,7 @@ def _run_job(
             phase="Lecture des métadonnées audio",
             total=audio_count,
         )
-        def record_progress(_index: int, _total: int, result) -> None:
+        def record_progress(_index: int, _total: int, result: FileResult) -> None:
             if not job_store.append_result(job_id, result):
                 raise RuntimeError("Ce traitement a expiré et ses données ont été supprimées.")
 
