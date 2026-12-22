@@ -753,7 +753,7 @@ def _cleanup_temporary_uploads(cutoff: datetime) -> None:
 
 
 def cleanup_expired_data() -> None:
-    """Apply the ten-day expiry to reports, archives, sessions, temp files and deduplication paths."""
+    """Apply ten-day expiry to job data, session rows, temp files and duplicate paths."""
     job_store.prune(
         keep_days=settings.job_retention_days,
         max_jobs_per_user=settings.max_stored_jobs_per_user,
