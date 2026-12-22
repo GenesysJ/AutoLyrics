@@ -6,10 +6,16 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 
 import autolyrics.web.app as web_app
+from autolyrics.job_store import JobStore
+
+
+def _configure_test_storage(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(web_app, "settings", replace(web_app.settings, data_dir=tmp_path))
+    monkeypatch.setattr(web_app, "job_store", JobStore(tmp_path / "jobs.sqlite3"))
 
 
 def test_upload_returns_all_non_audio_files_in_archive(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(web_app, "settings", replace(web_app.settings, data_dir=tmp_path))
+    _configure_test_storage(tmp_path, monkeypatch)
     client = TestClient(web_app.app)
     response = client.post(
         "/api/jobs",
@@ -36,7 +42,7 @@ def test_upload_returns_all_non_audio_files_in_archive(tmp_path, monkeypatch) ->
 
 
 def test_upload_rejects_zip_slip(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(web_app, "settings", replace(web_app.settings, data_dir=tmp_path))
+    _configure_test_storage(tmp_path, monkeypatch)
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("../../outside.txt", b"bad")
@@ -57,3 +63,26 @@ def test_home_page_and_health_endpoint() -> None:
     assert home.status_code == 200
     assert "AutoLyrics" in home.text
     assert health.json() == {"status": "ok"}
+
+
+def test_basic_auth_protects_ui_and_api_but_not_health(tmp_path, monkeypatch) -> None:
+    _configure_test_storage(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        web_app,
+        "settings",
+        replace(web_app.settings, auth_username="nas-user", auth_password="correct-horse-battery"),
+    )
+    client = TestClient(web_app.app)
+
+    assert client.get("/").status_code == 401
+    assert client.post("/api/jobs", files=[("files", ("notes.txt", b"hi", "text/plain"))]).status_code == 401
+    assert client.get("/health").status_code == 200
+
+    authenticated = TestClient(web_app.app, auth=("nas-user", "correct-horse-battery"))
+    assert authenticated.get("/").status_code == 200
+
+
+def test_docs_are_disabled_on_self_hosted_instance() -> None:
+    client = TestClient(web_app.app)
+    assert client.get("/docs").status_code == 404
+    assert client.get("/openapi.json").status_code == 404

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import shutil
 import tarfile
 import uuid
@@ -12,19 +13,21 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from autolyrics.archives import (
+    UnsafeArchiveError,
     add_uploaded_file,
     create_output_archive,
     is_archive_name,
-    UnsafeArchiveError,
 )
 from autolyrics.audio import is_audio_file
 from autolyrics.config import settings
-from autolyrics.job_store import Job, job_store
+from autolyrics.dedup import DuplicateIndex
+from autolyrics.job_store import Job, JobStore
 from autolyrics.models import ProcessingOptions
 from autolyrics.processor import LyricsProcessor
 
@@ -32,16 +35,51 @@ LOGGER = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = BASE_DIR / "static" / "index.html"
 
+security = HTTPBasic(auto_error=False)
+
+
+def require_auth(credentials: HTTPBasicCredentials | None = Depends(security)) -> None:
+    """Protect the web UI and API when optional HTTP Basic credentials are configured."""
+    expected_username = settings.auth_username
+    expected_password = settings.auth_password
+    if expected_username is None or expected_password is None:
+        return
+    if credentials is None:
+        valid = False
+    else:
+        valid = secrets.compare_digest(
+            credentials.username.encode("utf-8"),
+            expected_username.encode("utf-8"),
+        ) and secrets.compare_digest(
+            credentials.password.encode("utf-8"),
+            expected_password.encode("utf-8"),
+        )
+    if not valid:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentification requise.",
+            headers={"WWW-Authenticate": 'Basic realm="AutoLyrics", charset="UTF-8"'},
+        )
+
+
 app = FastAPI(
     title="AutoLyrics",
     version="2.2.0",
     description="Multi-source lyric discovery, metadata enrichment and verified audio tag writes.",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="autolyrics")
+job_store = JobStore(settings.data_dir / "jobs.sqlite3")
+
+# There cannot be active processing reservations after a process restart. Clear them once
+# here; individual LyricsProcessor instances must not clear reservations while jobs run.
+DuplicateIndex(settings.data_dir / "duplicates.sqlite3").clear_pending()
 
 
-@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+@app.get("/", response_class=HTMLResponse, include_in_schema=False, dependencies=[Depends(require_auth)])
 async def index() -> FileResponse:
     return FileResponse(TEMPLATE_PATH)
 
@@ -51,7 +89,11 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/jobs", status_code=202)
+@app.post(
+    "/api/jobs",
+    status_code=202,
+    dependencies=[Depends(require_auth)],
+)
 async def create_job(
     files: Annotated[list[UploadFile], File(description="Audio files or ZIP/TAR archives")],
     overwrite: Annotated[bool, Form()] = False,
@@ -113,13 +155,17 @@ async def create_job(
                 extracted_bytes += uploaded_size
             if extracted_bytes > settings.max_extracted_bytes:
                 raise UnsafeArchiveError("The extracted upload exceeds the size limit.")
-    except (UnsafeArchiveError, OSError, zipfile.BadZipFile, tarfile.TarError) as exc:
+    except (UnsafeArchiveError, OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as exc:
         shutil.rmtree(workspace, ignore_errors=True)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         for upload in files:
             await upload.close()
 
+    job_store.prune(
+        keep_days=settings.job_retention_days,
+        max_jobs=settings.max_stored_jobs,
+    )
     job = Job(job_id=job_id, workspace=workspace)
     job_store.add(job)
     options = ProcessingOptions(
@@ -135,7 +181,10 @@ async def create_job(
     return {"job_id": job_id, "status": "queued"}
 
 
-@app.get("/api/jobs/{job_id}")
+@app.get(
+    "/api/jobs/{job_id}",
+    dependencies=[Depends(require_auth)],
+)
 async def get_job(job_id: str) -> dict[str, object]:
     job = job_store.get(job_id)
     if job is None:
@@ -143,7 +192,10 @@ async def get_job(job_id: str) -> dict[str, object]:
     return job_store.as_dict(job)
 
 
-@app.get("/api/jobs/{job_id}/download")
+@app.get(
+    "/api/jobs/{job_id}/download",
+    dependencies=[Depends(require_auth)],
+)
 async def download_job(job_id: str) -> FileResponse:
     job = job_store.get(job_id)
     if job is None:
@@ -180,7 +232,6 @@ def _run_job(job_id: str, workspace: Path, options: ProcessingOptions) -> None:
             ),
             job_id=job_id,
         )
-        # The processing summary is also used to verify that all files reached a terminal state.
         if summary.processed_files != summary.total_audio_files:
             raise RuntimeError("Not all audio files reached a terminal processing state.")
         job_store.update(job_id, status="packaging", phase="Building result archive")
@@ -196,4 +247,3 @@ def _run_job(job_id: str, workspace: Path, options: ProcessingOptions) -> None:
         )
     finally:
         processor.close()
-
