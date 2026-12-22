@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from autolyrics.models import TrackMetadata
@@ -35,30 +36,52 @@ class DuplicateIndex:
         with self._lock, self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             duplicate = connection.execute(
-                """SELECT processed_path FROM processed_tracks
+                """SELECT sha256, processed_path, state, job_id FROM processed_tracks
                    WHERE sha256 = ? AND state IN ('done', 'pending') LIMIT 1""",
                 (digest,),
             ).fetchone()
             match_kind = "sha256" if duplicate is not None else None
             if duplicate is None and metadata.isrc:
                 duplicate = connection.execute(
-                    """SELECT processed_path FROM processed_tracks
+                    """SELECT sha256, processed_path, state, job_id FROM processed_tracks
                        WHERE isrc = ? AND state IN ('done', 'pending') LIMIT 1""",
                     (metadata.isrc,),
                 ).fetchone()
                 match_kind = "isrc" if duplicate is not None else match_kind
             if duplicate is None and identity_key and metadata.duration is not None:
                 duplicate = connection.execute(
-                    """SELECT processed_path FROM processed_tracks
+                    """SELECT sha256, processed_path, state, job_id FROM processed_tracks
                        WHERE identity_key = ? AND state IN ('done', 'pending')
                          AND duration IS NOT NULL AND ABS(duration - ?) <= 2.5
                        LIMIT 1""",
                     (identity_key, metadata.duration),
                 ).fetchone()
                 match_kind = "metadata" if duplicate is not None else match_kind
+
+            if (
+                duplicate is not None
+                and duplicate["state"] == "pending"
+                and duplicate["job_id"] != job_id
+            ):
+                # A different in-flight task owns this reservation. Do not copy
+                # an unfinished result or overwrite its reservation.
+                connection.commit()
+                return "", False, None, "pending"
+
+            if duplicate is not None:
+                previous_path_text = duplicate["processed_path"]
+                if not previous_path_text or not Path(previous_path_text).is_file():
+                    # Expired job files must not make a new upload look processed forever.
+                    connection.execute(
+                        "DELETE FROM processed_tracks WHERE sha256 = ?",
+                        (duplicate["sha256"],),
+                    )
+                    duplicate = None
+                    match_kind = None
+
             if duplicate is not None:
                 connection.commit()
-                previous = Path(duplicate[0]) if duplicate[0] else None
+                previous = Path(duplicate["processed_path"])
                 return digest, True, previous, match_kind
 
             connection.execute(
@@ -84,7 +107,7 @@ class DuplicateIndex:
         return digest, False, None, None
 
     def finish(self, digest: str, *, successful: bool, processed_path: Path | None = None) -> None:
-        """Keep completed reservations for future duplicate checks; release technical failures."""
+        """Keep completed reservations; release technical failures for a future retry."""
         with self._lock, self._connect() as connection:
             if successful:
                 connection.execute(
@@ -99,6 +122,13 @@ class DuplicateIndex:
                 )
             connection.commit()
 
+    def clear_pending(self) -> int:
+        """Release reservations left by jobs interrupted during the previous process run."""
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute("DELETE FROM processed_tracks WHERE state = 'pending'")
+            connection.commit()
+            return cursor.rowcount
+
     def count(self) -> int:
         """Return the number of completed tracks currently indexed."""
         with self._connect() as connection:
@@ -107,10 +137,29 @@ class DuplicateIndex:
             ).fetchone()
             return int(row[0]) if row else 0
 
+    def prune(self, *, keep_days: int = 10) -> int:
+        """Remove duplicate fingerprints and stored paths older than the retention window."""
+        if not 1 <= keep_days <= 10:
+            raise ValueError("Duplicate-index retention must be between 1 and 10 days.")
+        cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat()
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM processed_tracks WHERE created_at < ?",
+                (cutoff,),
+            )
+            connection.commit()
+            return cursor.rowcount
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path, timeout=30)
+        connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=NORMAL")
+        connection.execute("PRAGMA secure_delete=ON")
+        try:
+            os.chmod(self.database_path, 0o600)
+        except OSError:
+            pass
         return connection
 
     def _initialize(self) -> None:

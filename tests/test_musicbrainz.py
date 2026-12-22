@@ -100,9 +100,7 @@ def test_musicbrainz_enriches_missing_album_composer_and_movie_title(tmp_path, m
     client.close()
 
 
-def test_musicbrainz_retries_rate_limit_and_honors_retry_after(
-    tmp_path, monkeypatch
-) -> None:
+def test_musicbrainz_retries_rate_limit_and_honors_retry_after(tmp_path, monkeypatch) -> None:
     calls = 0
     waits: list[float] = []
 

@@ -154,12 +154,33 @@ function translate(key, ...args) {
   return typeof value === "function" ? value(...args) : (value ?? key);
 }
 
+function renderTranslationMarkup(element, value) {
+  element.replaceChildren();
+  let emphasis = null;
+  for (const token of value.split(/(<br>|<em>|<\/em>)/g)) {
+    if (!token) continue;
+    if (token === "<br>") {
+      (emphasis || element).append(document.createElement("br"));
+    } else if (token === "<em>") {
+      emphasis = document.createElement("em");
+      element.append(emphasis);
+    } else if (token === "</em>") {
+      emphasis = null;
+    } else {
+      (emphasis || element).append(document.createTextNode(token));
+    }
+  }
+}
+
 function applyLanguage() {
   document.documentElement.lang = currentLanguage;
   document.querySelectorAll("[data-i18n]").forEach((element) => {
     const value = translate(element.dataset.i18n);
-    if (value.includes("<br>") || value.includes("<em>")) element.innerHTML = value;
-    else element.textContent = value;
+    if (value.includes("<br>") || value.includes("<em>")) {
+      renderTranslationMarkup(element, value);
+    } else {
+      element.textContent = value;
+    }
   });
   document.querySelector("#language-toggle").textContent = currentLanguage === "en" ? "FR" : "EN";
   document.querySelector("#language-toggle").title = currentLanguage === "en" ? "Passer en français" : "Switch to English";
@@ -357,14 +378,37 @@ function updateJob(job) {
 }
 
 function pollJob() {
-  if (!activeJobId) return;
-  fetch(`/api/jobs/${activeJobId}`)
-    .then((response) => { if (!response.ok) throw new Error("Unable to read job status."); return response.json(); })
-    .then(updateJob)
+  const requestedJobId = activeJobId;
+  if (!requestedJobId) return;
+
+  fetch(`/api/jobs/${encodeURIComponent(requestedJobId)}`)
+    .then((response) => {
+      if (!response.ok) throw new Error("Unable to read job status.");
+      return response.json();
+    })
+    .then(async (job) => {
+      // Ignore late responses after the account or selected job has changed.
+      if (activeJobId !== requestedJobId) return;
+      if (["completed", "failed"].includes(job.status)) {
+        const resultsResponse = await fetch(
+          `/api/jobs/${encodeURIComponent(requestedJobId)}/results`,
+        );
+        if (activeJobId !== requestedJobId) return;
+        if (resultsResponse.ok) {
+          job.results = (await resultsResponse.json()).results || [];
+        }
+      }
+      if (activeJobId !== requestedJobId) return;
+      updateJob(job);
+      if (["completed", "failed"].includes(job.status)) {
+        window.dispatchEvent(new Event("autolyrics:jobs-updated"));
+      }
+    })
     .catch((error) => {
+      if (activeJobId !== requestedJobId) return;
       document.querySelector("#error-message").textContent = error.message;
       document.querySelector("#error-message").hidden = false;
-      clearInterval(pollTimer);
+      if (pollTimer) clearInterval(pollTimer);
     });
 }
 
@@ -394,6 +438,8 @@ function startJob() {
 
   const request = new XMLHttpRequest();
   request.open("POST", "/api/jobs");
+  const csrfPart = document.cookie.split("; ").find((item) => item.startsWith("autolyrics_csrf="));
+  request.setRequestHeader("X-CSRF-Token", csrfPart ? decodeURIComponent(csrfPart.split("=").slice(1).join("=")) : "");
   request.upload.addEventListener("progress", (event) => {
     if (event.lengthComputable) setProgress(Math.round((event.loaded / event.total) * 100), translate("uploadProgress"));
   });
@@ -410,7 +456,7 @@ function startJob() {
     const payload = JSON.parse(request.responseText);
     activeJobId = payload.job_id;
     document.querySelector("#job-title").textContent = translate("jobTitle");
-    pollTimer = setInterval(pollJob, 1200);
+    pollTimer = setInterval(pollJob, 2000);
     pollJob();
   });
   request.addEventListener("error", () => {
