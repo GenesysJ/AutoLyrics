@@ -18,7 +18,10 @@ def test_sessions_store_only_token_hashes_and_expire(tmp_path: Path) -> None:
     user = store.create_user("alice", "correct-horse-battery")
     token, csrf = store.create_session(user.user_id, lifetime_days=7)
 
-    assert token not in (tmp_path / "accounts.sqlite3").read_bytes().decode("latin-1", errors="ignore")
+    database_text = (tmp_path / "accounts.sqlite3").read_bytes().decode(
+        "latin-1", errors="ignore"
+    )
+    assert token not in database_text
     session = store.get_session(token)
     assert session is not None
     assert session.user.user_id == user.user_id

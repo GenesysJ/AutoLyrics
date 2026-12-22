@@ -45,7 +45,9 @@ def test_login_page_is_public_but_job_api_requires_an_account() -> None:
     assert status.status_code == 401
 
 
-def test_registration_hashes_password_and_sets_secure_session_cookies(tmp_path, monkeypatch) -> None:
+def test_registration_hashes_password_and_sets_secure_session_cookies(
+    tmp_path, monkeypatch
+) -> None:
     _configure_test_storage(tmp_path, monkeypatch)
     client = TestClient(web_app.app)
 
@@ -94,7 +96,7 @@ def test_login_logout_and_csrf_protection(tmp_path, monkeypatch) -> None:
 def test_upload_download_and_job_history_are_persistent_for_owner(tmp_path, monkeypatch) -> None:
     _configure_test_storage(tmp_path, monkeypatch)
     client = TestClient(web_app.app)
-    user = _register(client, "alice")
+    _register(client, "alice")
 
     response = client.post(
         "/api/jobs",
