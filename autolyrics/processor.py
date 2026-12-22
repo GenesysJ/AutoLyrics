@@ -127,9 +127,7 @@ class LyricsProcessor:
                             "the audio stream was preserved."
                         )
                     else:
-                        message = (
-                            "Duplicate track detected. This audio copy was kept unchanged."
-                        )
+                        message = "Duplicate track detected. This audio copy was kept unchanged."
                     result = FileResult(
                         filename=str(path.relative_to(root)),
                         status="duplicate",
@@ -314,8 +312,7 @@ class LyricsProcessor:
                     filename=relative_name,
                     status="instrumental",
                     message=(
-                        "The catalog marks this recording as instrumental; "
-                        "no lyrics tag was added."
+                        "The catalog marks this recording as instrumental; no lyrics tag was added."
                     ),
                     source=candidate.source,
                     confidence=confidence,
@@ -392,8 +389,7 @@ class LyricsProcessor:
             if candidate is None:
                 continue
             has_lyrics = bool(
-                (candidate.plain_lyrics or "").strip()
-                or (candidate.synced_lyrics or "").strip()
+                (candidate.plain_lyrics or "").strip() or (candidate.synced_lyrics or "").strip()
             )
             if not candidate.instrumental and not has_lyrics:
                 continue
@@ -411,9 +407,7 @@ def _reuse_processed_tags(source: Path, destination: Path) -> bool:
     source_lyrics = read_existing_lyrics(source)
     source_synced = read_existing_synced_lyrics(source)
     source_metadata = read_track_metadata(source)
-    lrc_text = source_synced or (
-        source_lyrics if parse_lrc_timestamps(source_lyrics) else ""
-    )
+    lrc_text = source_synced or (source_lyrics if parse_lrc_timestamps(source_lyrics) else "")
     if not source_lyrics and not source_synced and source_metadata is None:
         return False
 
