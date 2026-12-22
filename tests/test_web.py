@@ -255,6 +255,25 @@ def test_streaming_upload_limit_rejects_body_without_content_length() -> None:
     assert headers["x-content-type-options"] == "nosniff"
 
 
+
+def test_cleanup_removes_old_temporary_uploads_but_keeps_recent_files(tmp_path, monkeypatch) -> None:
+    _configure_test_storage(tmp_path, monkeypatch)
+    temporary_root = tmp_path / "temporary"
+    temporary_root.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temporary_root))
+
+    expired = temporary_root / "old-upload.tmp"
+    recent = temporary_root / "recent-upload.tmp"
+    expired.write_bytes(b"old temporary data")
+    recent.write_bytes(b"recent temporary data")
+    old_timestamp = time.time() - 11 * 24 * 60 * 60
+    os.utime(expired, (old_timestamp, old_timestamp))
+
+    web_app.cleanup_expired_data()
+
+    assert not expired.exists()
+    assert recent.is_file()
+
 def test_docs_are_disabled_on_self_hosted_instance() -> None:
     client = TestClient(web_app.app)
     assert client.get("/docs").status_code == 404
