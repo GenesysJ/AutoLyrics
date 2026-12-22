@@ -208,7 +208,10 @@ class JobStore:
             migrations = {
                 "user_id": ("ALTER TABLE jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'legacy'"),
                 "output_filename": "ALTER TABLE jobs ADD COLUMN output_filename TEXT",
-                "results_json": "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT '[]'",
+                "results_json": (
+                    "ALTER TABLE jobs ADD COLUMN "
+                    "results_json TEXT NOT NULL DEFAULT '[]'"
+                ),
             }
             for column, statement in migrations.items():
                 if column not in columns:
