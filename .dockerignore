@@ -1,0 +1,31 @@
+# Git and editor metadata
+.git/
+.github/
+.idea/
+.vscode/
+.DS_Store
+
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Local configuration and runtime data
+.env
+data/
+*.sqlite
+*.sqlite3
+*.db
+*.log
+
+# Tests are executed in CI, not included in the production image
+tests/
