@@ -21,9 +21,7 @@ def test_pending_duplicate_from_another_job_is_not_claimed(tmp_path: Path) -> No
     first.write_bytes(b"same audio")
     second.write_bytes(b"same audio")
 
-    digest, is_duplicate, previous, match = index.reserve(
-        first, _metadata(first), "job-first"
-    )
+    digest, is_duplicate, previous, match = index.reserve(first, _metadata(first), "job-first")
     assert digest
     assert not is_duplicate
     assert previous is None

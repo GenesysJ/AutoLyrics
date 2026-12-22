@@ -94,7 +94,6 @@ def test_job_history_is_isolated_between_users(tmp_path: Path) -> None:
     assert store.count_active("bob") == 1
 
 
-
 def test_job_admission_reservations_are_atomic_and_released(tmp_path: Path) -> None:
     store = JobStore(tmp_path / "jobs.sqlite3")
 
