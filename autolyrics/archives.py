@@ -37,6 +37,8 @@ def is_archive_name(name: str) -> bool:
 
 def safe_relative_path(raw_name: str) -> Path:
     """Convert an untrusted archive/upload path into a safe relative path."""
+    if "\x00" in raw_name or any(ord(character) < 32 for character in raw_name):
+        raise UnsafeArchiveError("Archive paths must not contain control characters.")
     normalized = raw_name.replace("\\", "/")
     posix_path = PurePosixPath(normalized)
     windows_path = PureWindowsPath(raw_name)
@@ -103,10 +105,16 @@ def _extract_zip(archive_path: Path, destination: Path, settings: Settings) -> i
             extracted_bytes += member.file_size
             extracted_files += 1
             _check_extracted_limits(extracted_files, extracted_bytes, settings)
-            if member.file_size > 10 * 1024**2 and member.compress_size > 0:
+            if member.file_size > 10 * 1024**2:
+                if member.compress_size <= 0:
+                    raise UnsafeArchiveError(
+                        f"Suspicious compression ratio in {member.filename}"
+                    )
                 ratio = member.file_size / member.compress_size
                 if ratio > MAX_COMPRESSION_RATIO:
-                    raise UnsafeArchiveError(f"Suspicious compression ratio in {member.filename}")
+                    raise UnsafeArchiveError(
+                        f"Suspicious compression ratio in {member.filename}"
+                    )
             target = unique_destination(destination, relative)
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(member, "r") as source, target.open("wb") as output:

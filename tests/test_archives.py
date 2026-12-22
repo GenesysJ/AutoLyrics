@@ -18,6 +18,13 @@ def test_rejects_parent_traversal() -> None:
         safe_relative_path("../../outside.txt")
 
 
+def test_rejects_null_bytes_and_control_characters_in_paths() -> None:
+    with pytest.raises(UnsafeArchiveError):
+        safe_relative_path("Artist/track\x00.mp3")
+    with pytest.raises(UnsafeArchiveError):
+        safe_relative_path("Artist/track\n.mp3")
+
+
 def test_rejects_absolute_windows_path() -> None:
     with pytest.raises(UnsafeArchiveError):
         safe_relative_path(r"C:\\Windows\\system.ini")

@@ -124,6 +124,10 @@ async def create_job(
     if total_upload_bytes > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="The upload exceeds the configured size limit.")
 
+    job_store.prune(
+        keep_days=settings.job_retention_days,
+        max_jobs=settings.max_stored_jobs,
+    )
     job_id = uuid.uuid4().hex
     workspace = settings.data_dir / "jobs" / job_id
     input_dir = workspace / "input"
@@ -167,10 +171,6 @@ async def create_job(
         for upload in files:
             await upload.close()
 
-    job_store.prune(
-        keep_days=settings.job_retention_days,
-        max_jobs=settings.max_stored_jobs,
-    )
     job = Job(job_id=job_id, workspace=workspace)
     job_store.add(job)
     options = ProcessingOptions(
