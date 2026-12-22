@@ -195,10 +195,10 @@ class JobStore:
                     remove_ids.update(job.job_id for job in user_jobs[:excess])
 
             for job_id in remove_ids:
-                job = self._jobs.get(job_id)
-                if job is not None:
+                expired_job = self._jobs.get(job_id)
+                if expired_job is not None:
                     del self._jobs[job_id]
-                    removed.append(job)
+                    removed.append(expired_job)
                     connection.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
 
         for job in removed:
