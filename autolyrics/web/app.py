@@ -584,7 +584,8 @@ def _check_storage_capacity(user_data_dir: Path, users_root: Path, input_dir: Pa
         )
     if total_bytes + archive_reserve > settings.max_total_storage_bytes:
         raise StorageQuotaExceededError(
-            "Le stockage AutoLyrics du NAS est plein. Réessaie après la purge des anciens traitements."
+            "Le stockage AutoLyrics du NAS est plein. "
+            "Réessaie après la purge des anciens traitements."
         )
 
 
