@@ -311,3 +311,5 @@ body.unauthenticated footer {
   .account-logout { min-width: 0; }
   .recent-jobs { padding: 16px; }
 }
+
+[hidden] { display: none !important; }

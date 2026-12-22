@@ -10,35 +10,44 @@ services:
     stop_grace_period: 30s
 
     ports:
-      - "\${AUTOLYRICS_BIND_ADDRESS:-127.0.0.1}:\${AUTOLYRICS_PORT:-8000}:8000"
+      - "${AUTOLYRICS_BIND_ADDRESS:-127.0.0.1}:${AUTOLYRICS_PORT:-8000}:8000"
 
     environment:
       DATA_DIR: /data
       TMPDIR: /data/tmp
-      AUTOLYRICS_USER_AGENT: \${AUTOLYRICS_USER_AGENT:-AutoLyrics/2.3.0 (https://github.com/GenesysJ/AutoLyrics)}
-      AUTOLYRICS_USERNAME: \${AUTOLYRICS_USERNAME:-}
-      AUTOLYRICS_PASSWORD: \${AUTOLYRICS_PASSWORD:-}
+      AUTOLYRICS_USER_AGENT: ${AUTOLYRICS_USER_AGENT:-AutoLyrics/2.4.0 (https://github.com/GenesysJ/AutoLyrics)}
 
-      LRCLIB_APP_ID: \${LRCLIB_APP_ID:-}
-      LRCLIB_API_KEY: \${LRCLIB_API_KEY:-}
-      ENABLE_LYRICS_OVH: \${ENABLE_LYRICS_OVH:-true}
-      ENABLE_LYRICSDB: \${ENABLE_LYRICSDB:-true}
-      ENABLE_MUSICBRAINZ: \${ENABLE_MUSICBRAINZ:-true}
+      # Un compte par utilisateur. Les mots de passe et sessions sont hachés côté serveur.
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      SESSION_LIFETIME_DAYS: ${SESSION_LIFETIME_DAYS:-7}
 
-      MUSICBRAINZ_DELAY_SECONDS: \${MUSICBRAINZ_DELAY_SECONDS:-1.05}
-      PROVIDER_DELAY_SECONDS: \${PROVIDER_DELAY_SECONDS:-0.75}
-      HTTP_TIMEOUT_SECONDS: \${HTTP_TIMEOUT_SECONDS:-12}
+      # Conservation stricte : les données de travail expirent après 10 jours.
+      JOB_RETENTION_DAYS: ${JOB_RETENTION_DAYS:-10}
+      MAX_STORED_JOBS_PER_USER: ${MAX_STORED_JOBS_PER_USER:-100}
 
-      MAX_UPLOAD_BYTES: \${MAX_UPLOAD_BYTES:-2147483648}
-      MAX_EXTRACTED_BYTES: \${MAX_EXTRACTED_BYTES:-5368709120}
-      MAX_ARCHIVE_FILES: \${MAX_ARCHIVE_FILES:-10000}
-      MAX_UPLOAD_FILES: \${MAX_UPLOAD_FILES:-5000}
+      # Concurrence adaptée à un NAS.
+      MAX_CONCURRENT_JOBS: ${MAX_CONCURRENT_JOBS:-2}
+      MAX_ACTIVE_JOBS_PER_USER: ${MAX_ACTIVE_JOBS_PER_USER:-2}
+      MAX_PENDING_JOBS: ${MAX_PENDING_JOBS:-20}
 
-      JOB_RETENTION_DAYS: \${JOB_RETENTION_DAYS:-30}
-      MAX_STORED_JOBS: \${MAX_STORED_JOBS:-100}
+      LRCLIB_APP_ID: ${LRCLIB_APP_ID:-}
+      LRCLIB_API_KEY: ${LRCLIB_API_KEY:-}
+      ENABLE_LYRICS_OVH: ${ENABLE_LYRICS_OVH:-true}
+      ENABLE_LYRICSDB: ${ENABLE_LYRICSDB:-true}
+      ENABLE_MUSICBRAINZ: ${ENABLE_MUSICBRAINZ:-true}
+
+      MUSICBRAINZ_DELAY_SECONDS: ${MUSICBRAINZ_DELAY_SECONDS:-1.05}
+      PROVIDER_DELAY_SECONDS: ${PROVIDER_DELAY_SECONDS:-0.75}
+      HTTP_TIMEOUT_SECONDS: ${HTTP_TIMEOUT_SECONDS:-12}
+
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-2147483648}
+      MAX_EXTRACTED_BYTES: ${MAX_EXTRACTED_BYTES:-5368709120}
+      MAX_ARCHIVE_FILES: ${MAX_ARCHIVE_FILES:-10000}
+      MAX_UPLOAD_FILES: ${MAX_UPLOAD_FILES:-1000}
 
     volumes:
-      - \${AUTOLYRICS_DATA_PATH:-autolyrics-data}:/data
+      - ${AUTOLYRICS_DATA_PATH:-autolyrics-data}:/data
 
     read_only: true
     tmpfs:
@@ -48,8 +57,8 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
-    mem_limit: \${AUTOLYRICS_MEMORY_LIMIT:-2g}
-    cpus: \${AUTOLYRICS_CPUS:-2}
+    mem_limit: ${AUTOLYRICS_MEMORY_LIMIT:-2g}
+    cpus: ${AUTOLYRICS_CPUS:-2}
 
     logging:
       driver: json-file
