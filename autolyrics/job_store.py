@@ -388,9 +388,7 @@ class JobStore:
         )
 
 
-_RESULTS_JSON_MIGRATION = (
-    "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT " + "'[]'"
-)
+_RESULTS_JSON_MIGRATION = "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT " + "'[]'"
 
 
 def _is_expired(job: Job, cutoff: datetime) -> bool:
