@@ -150,8 +150,6 @@ def _add_security_headers(response: Response, request_path: str) -> Response:
     if request_path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Pragma"] = "no-cache"
-    if settings.cookie_secure:
-        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     return response
 
 
@@ -381,7 +379,10 @@ async def security_headers(
 
     try:
         response = await call_next(request)
-        return _add_security_headers(response, request.url.path)
+        response = _add_security_headers(response, request.url.path)
+        if settings.cookie_secure and request.url.scheme == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
     finally:
         if upload_user_id is not None:
             upload_gate.release(upload_user_id)

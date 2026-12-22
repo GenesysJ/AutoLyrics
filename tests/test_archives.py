@@ -6,11 +6,36 @@ import pytest
 
 from autolyrics.archives import (
     UnsafeArchiveError,
+    add_uploaded_file,
     create_output_archive,
     extract_archive,
     safe_relative_path,
 )
 from autolyrics.config import Settings
+
+
+def test_archive_temporary_name_does_not_overwrite_uploaded_file(tmp_path: Path) -> None:
+    from io import BytesIO
+
+    existing_temporary_name = tmp_path / ".upload-songs.zip"
+    existing_temporary_name.write_bytes(b"keep this file")
+
+    archive_buffer = BytesIO()
+    with zipfile.ZipFile(archive_buffer, "w") as archive:
+        archive.writestr("track.mp3", b"audio data")
+    archive_buffer.seek(0)
+
+    extracted = add_uploaded_file(
+        archive_buffer,
+        "songs.zip",
+        tmp_path,
+        _settings(tmp_path),
+    )
+
+    assert extracted == 1
+    assert (tmp_path / "track.mp3").read_bytes() == b"audio data"
+    assert existing_temporary_name.read_bytes() == b"keep this file"
+    assert not (tmp_path / ".upload-songs (2).zip").exists()
 
 
 def test_rejects_parent_traversal() -> None:

@@ -179,7 +179,7 @@ def add_uploaded_file(
     if not is_archive_name(original_name):
         return 1
 
-    archive_target = destination / f".upload-{staged_path.name}"
+    archive_target = unique_destination(destination, Path(f".upload-{staged_path.name}"))
     shutil.move(staged_path, archive_target)
     try:
         return extract_archive(archive_target, destination, settings)

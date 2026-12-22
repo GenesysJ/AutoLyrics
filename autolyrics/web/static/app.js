@@ -154,12 +154,33 @@ function translate(key, ...args) {
   return typeof value === "function" ? value(...args) : (value ?? key);
 }
 
+function renderTranslationMarkup(element, value) {
+  element.replaceChildren();
+  let emphasis = null;
+  for (const token of value.split(/(<br>|<em>|<\/em>)/g)) {
+    if (!token) continue;
+    if (token === "<br>") {
+      (emphasis || element).append(document.createElement("br"));
+    } else if (token === "<em>") {
+      emphasis = document.createElement("em");
+      element.append(emphasis);
+    } else if (token === "</em>") {
+      emphasis = null;
+    } else {
+      (emphasis || element).append(document.createTextNode(token));
+    }
+  }
+}
+
 function applyLanguage() {
   document.documentElement.lang = currentLanguage;
   document.querySelectorAll("[data-i18n]").forEach((element) => {
     const value = translate(element.dataset.i18n);
-    if (value.includes("<br>") || value.includes("<em>")) element.innerHTML = value;
-    else element.textContent = value;
+    if (value.includes("<br>") || value.includes("<em>")) {
+      renderTranslationMarkup(element, value);
+    } else {
+      element.textContent = value;
+    }
   });
   document.querySelector("#language-toggle").textContent = currentLanguage === "en" ? "FR" : "EN";
   document.querySelector("#language-toggle").title = currentLanguage === "en" ? "Passer en français" : "Switch to English";
