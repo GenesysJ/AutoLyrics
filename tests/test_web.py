@@ -272,6 +272,48 @@ def test_streaming_upload_limit_rejects_body_without_content_length() -> None:
     assert headers["x-content-type-options"] == "nosniff"
 
 
+
+def test_authentication_json_body_limit_rejects_oversized_registration_payload() -> None:
+    sent = []
+    messages = [
+        {"type": "http.request", "body": b"x" * (16 * 1024 + 1), "more_body": False},
+    ]
+
+    async def receive():
+        return messages.pop(0)
+
+    async def endpoint(scope, receive, send):
+        await receive()
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = UploadBodyLimitMiddleware(endpoint, maximum_size=2 * 1024**3)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/auth/register",
+        "raw_path": b"/api/auth/register",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 80),
+    }
+
+    asyncio.run(middleware(scope, receive, send))
+
+    response_start = next(message for message in sent if message["type"] == "http.response.start")
+    headers = {key.decode().lower(): value.decode() for key, value in response_start["headers"]}
+    assert response_start["status"] == 413
+    assert headers["cache-control"] == "no-store"
+
+
 def test_storage_quota_reserves_space_for_the_result_archive(tmp_path, monkeypatch) -> None:
     user_root = tmp_path / "users" / "user-1"
     input_dir = user_root / "jobs" / "job-1" / "input"

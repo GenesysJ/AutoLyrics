@@ -110,11 +110,16 @@ class UploadBodyLimitMiddleware:
         self.maximum_size = maximum_size
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            scope["type"] != "http"
-            or scope.get("method") != "POST"
-            or scope.get("path") != "/api/jobs"
-        ):
+        if scope["type"] != "http" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+
+        request_path = str(scope.get("path", ""))
+        if request_path == "/api/jobs":
+            maximum_size = self.maximum_size
+        elif request_path in {"/api/auth/login", "/api/auth/register"}:
+            maximum_size = 16 * 1024
+        else:
             await self.app(scope, receive, send)
             return
 
@@ -125,7 +130,7 @@ class UploadBodyLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.maximum_size:
+                if received > maximum_size:
                     raise RequestBodyTooLarge
             return message
 
@@ -136,7 +141,7 @@ class UploadBodyLimitMiddleware:
                 status_code=413,
                 content={"detail": "La taille de la requête dépasse la limite autorisée."},
             )
-            _add_security_headers(response, "/api/jobs")
+            _add_security_headers(response, request_path)
             await response(scope, receive, send)
 
 
