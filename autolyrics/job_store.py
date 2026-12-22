@@ -125,9 +125,7 @@ class JobStore:
                 payload["results"] = [asdict(result) for result in job.results]
             else:
                 payload.pop("results", None)
-            payload["progress"] = (
-                round((job.processed / job.total) * 100) if job.total else 0
-            )
+            payload["progress"] = round((job.processed / job.total) * 100) if job.total else 0
             return payload
 
     def prune(self, *, keep_days: int = 10, max_jobs_per_user: int = 100) -> int:
@@ -138,14 +136,10 @@ class JobStore:
         cutoff = datetime.now(UTC) - timedelta(days=keep_days)
         removed: list[Job] = []
         with self._lock, self._connection() as connection:
-            terminal = [
-                job for job in self._jobs.values()
-                if job.status in self._TERMINAL_STATUSES
-            ]
+            terminal = [job for job in self._jobs.values() if job.status in self._TERMINAL_STATUSES]
             terminal.sort(key=lambda item: _parse_datetime(item.created_at))
             remove_ids = {
-                job.job_id for job in terminal
-                if _parse_datetime(job.created_at) < cutoff
+                job.job_id for job in terminal if _parse_datetime(job.created_at) < cutoff
             }
 
             by_user: dict[str, list[Job]] = defaultdict(list)
@@ -210,16 +204,12 @@ class JobStore:
                     created_at TEXT NOT NULL
                 )"""
             )
-            columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(jobs)")
-            }
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(jobs)")}
             migrations = {
-                "user_id": (
-                    "ALTER TABLE jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'legacy'"
-                ),
+                "user_id": ("ALTER TABLE jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'legacy'"),
                 "output_filename": "ALTER TABLE jobs ADD COLUMN output_filename TEXT",
                 "results_json": (
-                    "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT " "'[]'"
+                    "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT '[]'
                 ),
             }
             for column, statement in migrations.items():
@@ -234,15 +224,11 @@ class JobStore:
                     FOREIGN KEY(job_id) REFERENCES jobs(job_id) ON DELETE CASCADE
                 )"""
             )
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at)"
-            )
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at)")
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs(user_id, created_at)"
             )
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)"
-            )
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
         self._jobs: dict[str, Job] = {}
 
     def _load_jobs(self) -> None:

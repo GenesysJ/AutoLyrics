@@ -162,8 +162,7 @@ def test_persistent_duplicate_index_reuses_previous_enriched_file(tmp_path) -> N
     )
     provider = StaticProvider(
         LyricsCandidate(
-            "Example Song", "Example Artist", "", None,
-            "Verified lyrics", None, False, "test"
+            "Example Song", "Example Artist", "", None, "Verified lyrics", None, False, "test"
         )
     )
     first_processor = LyricsProcessor.__new__(LyricsProcessor)

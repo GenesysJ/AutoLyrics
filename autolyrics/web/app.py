@@ -596,9 +596,7 @@ def cleanup_expired_data() -> None:
 
         jobs_root = user_root / "jobs"
         if jobs_root.is_dir():
-            known_ids = {
-                job.job_id for job in job_store.list_for_user(user.user_id, limit=100_000)
-            }
+            known_ids = {job.job_id for job in job_store.list_for_user(user.user_id, limit=100_000)}
             for directory in jobs_root.iterdir():
                 if not directory.is_dir() or directory.name in known_ids:
                     continue
