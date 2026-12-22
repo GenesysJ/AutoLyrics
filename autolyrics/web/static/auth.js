@@ -104,7 +104,17 @@ function clearPrivateView() {
   activeJobId = null;
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = null;
+
+  // Never carry one account's pending files or report into another account's session.
+  selectedFiles = [];
+  renderFiles();
   jobPanel.hidden = true;
+  document.querySelector("#results-wrap").hidden = true;
+  document.querySelector("#download-wrap").hidden = true;
+  document.querySelector("#error-message").hidden = true;
+  document.querySelector("#result-rows").replaceChildren();
+  document.querySelector("#progress-bar").style.width = "0%";
+  document.querySelector("#progress-percent").textContent = "0%";
   recentJobsList.replaceChildren();
 }
 

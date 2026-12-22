@@ -357,23 +357,37 @@ function updateJob(job) {
 }
 
 function pollJob() {
-  if (!activeJobId) return;
-  fetch(`/api/jobs/${activeJobId}`)
-    .then((response) => { if (!response.ok) throw new Error("Unable to read job status."); return response.json(); })
+  const requestedJobId = activeJobId;
+  if (!requestedJobId) return;
+
+  fetch(`/api/jobs/${encodeURIComponent(requestedJobId)}`)
+    .then((response) => {
+      if (!response.ok) throw new Error("Unable to read job status.");
+      return response.json();
+    })
     .then(async (job) => {
+      // Ignore late responses after the account or selected job has changed.
+      if (activeJobId !== requestedJobId) return;
       if (["completed", "failed"].includes(job.status)) {
-        const resultsResponse = await fetch(`/api/jobs/${activeJobId}/results`);
-        if (resultsResponse.ok) job.results = (await resultsResponse.json()).results || [];
+        const resultsResponse = await fetch(
+          `/api/jobs/${encodeURIComponent(requestedJobId)}/results`,
+        );
+        if (activeJobId !== requestedJobId) return;
+        if (resultsResponse.ok) {
+          job.results = (await resultsResponse.json()).results || [];
+        }
       }
+      if (activeJobId !== requestedJobId) return;
       updateJob(job);
       if (["completed", "failed"].includes(job.status)) {
         window.dispatchEvent(new Event("autolyrics:jobs-updated"));
       }
     })
     .catch((error) => {
+      if (activeJobId !== requestedJobId) return;
       document.querySelector("#error-message").textContent = error.message;
       document.querySelector("#error-message").hidden = false;
-      clearInterval(pollTimer);
+      if (pollTimer) clearInterval(pollTimer);
     });
 }
 
