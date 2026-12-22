@@ -483,9 +483,7 @@ async def create_job(
 
     created_at = datetime.now(UTC)
     date_part = created_at.strftime("%Y%m%d_%H%M%S")
-    safe_username = (
-        re.sub(r"[^a-z0-9_-]+", "_", user.username.casefold()).strip("_")[:24] or "user"
-    )
+    safe_username = re.sub(r"[^a-z0-9_-]+", "_", user.username.casefold()).strip("_")[:24] or "user"
     output_filename = f"{safe_username}_{date_part}_{job_id[:8]}.zip"
     job = Job(
         job_id=job_id,
@@ -597,6 +595,7 @@ def _run_job(
             phase="Lecture des métadonnées audio",
             total=audio_count,
         )
+
         def record_progress(_index: int, _total: int, result: FileResult) -> None:
             if not job_store.append_result(job_id, result):
                 raise RuntimeError("Ce traitement a expiré et ses données ont été supprimées.")
