@@ -440,37 +440,12 @@ async def create_job(
             detail="La taille totale de l'envoi dépasse la limite autorisée.",
         )
 
-    job_id = uuid.uuid4().hex
-    user_data_dir = settings.data_dir / "users" / user.user_id
-    workspace = user_data_dir / "jobs" / job_id
-    jobs_root = user_data_dir / "jobs"
-    user_data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    jobs_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    workspace = jobs_root / job_id
-    input_dir = workspace / "input"
-    workspace.mkdir(mode=0o700)
-    input_dir.mkdir(mode=0o700)
-    os.chmod(user_data_dir, 0o700)
-    os.chmod(jobs_root, 0o700)
-    os.chmod(workspace, 0o700)
-    os.chmod(input_dir, 0o700)
-
-    try:
-        await asyncio.to_thread(_stage_uploads, files, input_dir)
-    except (UnsafeArchiveError, OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as exc:
-        await asyncio.to_thread(shutil.rmtree, workspace, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    finally:
-        for upload in files:
-            await upload.close()
-
     reservation_error = job_store.reserve_slot(
         user.user_id,
         max_per_user=settings.max_active_jobs_per_user,
         max_total=settings.max_pending_jobs,
     )
     if reservation_error is not None:
-        shutil.rmtree(workspace, ignore_errors=True)
         if reservation_error == "user":
             raise HTTPException(
                 status_code=429,
@@ -480,6 +455,29 @@ async def create_job(
             status_code=503,
             detail="Le serveur a trop de traitements en attente. Réessaie dans quelques minutes.",
         )
+
+    job_id = uuid.uuid4().hex
+    user_data_dir = settings.data_dir / "users" / user.user_id
+    jobs_root = user_data_dir / "jobs"
+    workspace = jobs_root / job_id
+    input_dir = workspace / "input"
+    try:
+        user_data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        jobs_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        workspace.mkdir(mode=0o700)
+        input_dir.mkdir(mode=0o700)
+        os.chmod(user_data_dir, 0o700)
+        os.chmod(jobs_root, 0o700)
+        os.chmod(workspace, 0o700)
+        os.chmod(input_dir, 0o700)
+        await asyncio.to_thread(_stage_uploads, files, input_dir)
+    except (UnsafeArchiveError, OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as exc:
+        await asyncio.to_thread(shutil.rmtree, workspace, ignore_errors=True)
+        job_store.release_slot(user.user_id)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        for upload in files:
+            await upload.close()
 
     created_at = datetime.now(UTC)
     date_part = created_at.strftime("%Y%m%d_%H%M%S")
