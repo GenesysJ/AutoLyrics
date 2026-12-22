@@ -159,13 +159,25 @@ class JobStore:
 
     def as_dict(self, job: Job, *, include_results: bool = True) -> dict[str, Any]:
         with self._lock:
-            payload = asdict(job)
-            payload.pop("workspace", None)
+            payload: dict[str, Any] = {
+                "job_id": job.job_id,
+                "user_id": job.user_id,
+                "output_filename": job.output_filename,
+                "status": job.status,
+                "phase": job.phase,
+                "total": job.total,
+                "processed": job.processed,
+                "added": job.added,
+                "skipped": job.skipped,
+                "not_found": job.not_found,
+                "duplicates": job.duplicates,
+                "errors": job.errors,
+                "error_message": job.error_message,
+                "created_at": job.created_at,
+                "progress": round((job.processed / job.total) * 100) if job.total else 0,
+            }
             if include_results:
                 payload["results"] = [asdict(result) for result in job.results]
-            else:
-                payload.pop("results", None)
-            payload["progress"] = round((job.processed / job.total) * 100) if job.total else 0
             return payload
 
     def prune(self, *, keep_days: int = 10, max_jobs_per_user: int = 100) -> int:
