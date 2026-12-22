@@ -35,6 +35,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from autolyrics.archives import (
     UnsafeArchiveError,
@@ -61,6 +62,68 @@ SESSION_COOKIE_NAME = "autolyrics_session"
 CSRF_COOKIE_NAME = "autolyrics_csrf"
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 
+
+class RequestBodyTooLarge(Exception):
+    """Raised when an incoming upload exceeds the configured request-body limit."""
+
+
+class UploadBodyLimitMiddleware:
+    """Enforce an actual streaming body limit, including chunked requests."""
+
+    def __init__(self, app: ASGIApp, *, maximum_size: int) -> None:
+        self.app = app
+        self.maximum_size = maximum_size
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or scope.get("method") != "POST"
+            or scope.get("path") != "/api/jobs"
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        received = 0
+
+        async def limited_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.maximum_size:
+                    raise RequestBodyTooLarge
+            return message
+
+        try:
+            await self.app(scope, limited_receive, send)
+        except RequestBodyTooLarge:
+            response = JSONResponse(
+                status_code=413,
+                content={"detail": "La taille de la requête dépasse la limite autorisée."},
+            )
+            _add_security_headers(response, "/api/jobs")
+            await response(scope, receive, send)
+
+
+def _add_security_headers(response: Response, request_path: str) -> Response:
+    """Apply browser security and no-cache headers consistently, including errors."""
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; object-src 'none'; base-uri 'self'; "
+        "frame-ancestors 'none'; form-action 'self'"
+    )
+    if request_path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+    if settings.cookie_secure:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
 app = FastAPI(
     title="AutoLyrics",
     version="2.4.0",
@@ -70,10 +133,16 @@ app = FastAPI(
     openapi_url=None,
 )
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+app.add_middleware(
+    UploadBodyLimitMiddleware,
+    maximum_size=settings.max_upload_bytes + 16 * 1024 * 1024,
+)
 
 settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+os.chmod(settings.data_dir, 0o700)
 auth_store = AuthStore(settings.data_dir / "accounts.sqlite3")
 job_store = JobStore(settings.data_dir / "jobs.sqlite3")
+_auth_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="autolyrics-auth")
 executor = ThreadPoolExecutor(
     max_workers=settings.max_concurrent_jobs,
     thread_name_prefix="autolyrics",
@@ -197,39 +266,32 @@ async def security_headers(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
+    # FastAPI resolves multipart bodies before endpoint dependencies. Authenticate and
+    # validate CSRF here so anonymous clients cannot force large files to be spooled.
     if request.url.path == "/api/jobs" and request.method == "POST":
-        content_length = request.headers.get("content-length")
-        if content_length:
-            try:
-                declared_size = int(content_length)
-            except ValueError:
-                return JSONResponse(
-                    status_code=400,
-                    content={"detail": "En-tête Content-Length invalide."},
-                )
-            maximum_request_size = settings.max_upload_bytes + 16 * 1024 * 1024
-            if declared_size > maximum_request_size:
-                return JSONResponse(
-                    status_code=413,
-                    content={"detail": "La taille de la requête dépasse la limite autorisée."},
-                )
+        session_token = request.cookies.get(SESSION_COOKIE_NAME)
+        session = auth_store.get_session(session_token) if session_token else None
+        if session is None:
+            return _add_security_headers(
+                JSONResponse(status_code=401, content={"detail": "Connecte-toi pour continuer."}),
+                request.url.path,
+            )
+
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME, "")
+        csrf_header = request.headers.get("x-csrf-token", "")
+        if (
+            not csrf_cookie
+            or not csrf_header
+            or not secrets.compare_digest(csrf_cookie, csrf_header)
+            or not secrets.compare_digest(_token_hash(csrf_cookie), session.csrf_hash)
+        ):
+            return _add_security_headers(
+                JSONResponse(status_code=403, content={"detail": "Jeton CSRF absent ou invalide."}),
+                request.url.path,
+            )
 
     response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; object-src 'none'; base-uri 'self'; "
-        "frame-ancestors 'none'; form-action 'self'"
-    )
-    if request.url.path.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Pragma"] = "no-cache"
-    if settings.cookie_secure:
-        response.headers["Strict-Transport-Security"] = "max-age=31536000"
-    return response
+    return _add_security_headers(response, request.url.path)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -262,10 +324,18 @@ async def register(
         )
 
     try:
-        user = auth_store.create_user(username, payload.password)
+        user = await asyncio.get_running_loop().run_in_executor(
+            _auth_executor,
+            auth_store.create_user,
+            username,
+            payload.password,
+        )
     except DuplicateUsernameError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    previous_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if previous_token:
+        await asyncio.to_thread(auth_store.delete_session, previous_token)
     session_token, csrf_token = auth_store.create_session(
         user.user_id,
         settings.session_lifetime_days,
@@ -289,15 +359,19 @@ async def login(
     ip = _client_ip(request)
     ip_key = _rate_key("login-ip", ip)
     identity_key = _rate_key("login-user", ip, username.casefold())
-    ip_remaining = auth_store.consume_rate_limit(
-        ip_key,
-        maximum=30,
-        window_seconds=900,
-    )
-    identity_remaining = auth_store.consume_rate_limit(
-        identity_key,
-        maximum=8,
-        window_seconds=900,
+    ip_remaining, identity_remaining = await asyncio.gather(
+        asyncio.to_thread(
+            auth_store.consume_rate_limit,
+            ip_key,
+            maximum=30,
+            window_seconds=900,
+        ),
+        asyncio.to_thread(
+            auth_store.consume_rate_limit,
+            identity_key,
+            maximum=8,
+            window_seconds=900,
+        ),
     )
     if ip_remaining == 0 or identity_remaining == 0:
         raise HTTPException(
@@ -306,12 +380,22 @@ async def login(
             headers={"Retry-After": "900"},
         )
 
-    user = auth_store.verify_user(username, payload.password)
+    user = await asyncio.get_running_loop().run_in_executor(
+        _auth_executor,
+        auth_store.verify_user,
+        username,
+        payload.password,
+    )
     if user is None:
         raise HTTPException(status_code=401, detail="Identifiants invalides.")
 
-    auth_store.clear_rate_limit(ip_key)
-    auth_store.clear_rate_limit(identity_key)
+    await asyncio.gather(
+        asyncio.to_thread(auth_store.clear_rate_limit, ip_key),
+        asyncio.to_thread(auth_store.clear_rate_limit, identity_key),
+    )
+    previous_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if previous_token:
+        await asyncio.to_thread(auth_store.delete_session, previous_token)
     session_token, csrf_token = auth_store.create_session(
         user.user_id,
         settings.session_lifetime_days,
@@ -428,7 +512,7 @@ async def create_job(
             detail="La confiance minimale doit être comprise entre 50 et 100.",
         )
 
-    cleanup_expired_data()
+    await asyncio.to_thread(cleanup_expired_data)
 
     total_upload_bytes = await asyncio.to_thread(
         _sum_upload_sizes,
@@ -457,13 +541,16 @@ async def create_job(
         )
 
     job_id = uuid.uuid4().hex
-    user_data_dir = settings.data_dir / "users" / user.user_id
+    users_root = settings.data_dir / "users"
+    user_data_dir = users_root / user.user_id
     jobs_root = user_data_dir / "jobs"
     workspace = jobs_root / job_id
     input_dir = workspace / "input"
     try:
+        users_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         user_data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         jobs_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(users_root, 0o700)
         workspace.mkdir(mode=0o700)
         input_dir.mkdir(mode=0o700)
         os.chmod(user_data_dir, 0o700)
