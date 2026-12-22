@@ -75,7 +75,11 @@ def test_basic_auth_protects_ui_and_api_but_not_health(tmp_path, monkeypatch) ->
     client = TestClient(web_app.app)
 
     assert client.get("/").status_code == 401
-    assert client.post("/api/jobs", files=[("files", ("notes.txt", b"hi", "text/plain"))]).status_code == 401
+    denied_upload = client.post(
+        "/api/jobs",
+        files=[("files", ("notes.txt", b"hi", "text/plain"))],
+    )
+    assert denied_upload.status_code == 401
     assert client.get("/health").status_code == 200
 
     authenticated = TestClient(web_app.app, auth=("nas-user", "correct-horse-battery"))

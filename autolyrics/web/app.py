@@ -79,7 +79,12 @@ job_store = JobStore(settings.data_dir / "jobs.sqlite3")
 DuplicateIndex(settings.data_dir / "duplicates.sqlite3").clear_pending()
 
 
-@app.get("/", response_class=HTMLResponse, include_in_schema=False, dependencies=[Depends(require_auth)])
+@app.get(
+    "/",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    dependencies=[Depends(require_auth)],
+)
 async def index() -> FileResponse:
     return FileResponse(TEMPLATE_PATH)
 
