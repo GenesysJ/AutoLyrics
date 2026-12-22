@@ -1,4 +1,5 @@
 import asyncio
+import os
 import time
 import zipfile
 from dataclasses import replace
@@ -256,7 +257,9 @@ def test_streaming_upload_limit_rejects_body_without_content_length() -> None:
 
 
 
-def test_cleanup_removes_old_temporary_uploads_but_keeps_recent_files(tmp_path, monkeypatch) -> None:
+def test_cleanup_removes_old_temporary_uploads_but_keeps_recent_files(
+    tmp_path, monkeypatch
+) -> None:
     _configure_test_storage(tmp_path, monkeypatch)
     temporary_root = tmp_path / "temporary"
     temporary_root.mkdir()
