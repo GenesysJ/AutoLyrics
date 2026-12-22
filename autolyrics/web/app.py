@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -30,7 +31,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.types import RequestResponseEndpoint
@@ -196,6 +197,23 @@ async def security_headers(
     request: Request,
     call_next: RequestResponseEndpoint,
 ) -> Response:
+    if request.url.path == "/api/jobs" and request.method == "POST":
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                declared_size = int(content_length)
+            except ValueError:
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": "En-tête Content-Length invalide."},
+                )
+            maximum_request_size = settings.max_upload_bytes + 16 * 1024 * 1024
+            if declared_size > maximum_request_size:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "La taille de la requête dépasse la limite autorisée."},
+                )
+
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -343,6 +361,48 @@ async def list_jobs(
     return {"jobs": [job_store.as_dict(job, include_results=False) for job in jobs]}
 
 
+def _sum_upload_sizes(files: list[UploadFile]) -> int:
+    total = 0
+    for upload in files:
+        upload.file.seek(0, 2)
+        total += upload.file.tell()
+        upload.file.seek(0)
+    return total
+
+
+def _stage_uploads(files: list[UploadFile], input_dir: Path) -> None:
+    """Extract uploaded files away from the ASGI event loop."""
+    extracted_count = 0
+    extracted_bytes = 0
+    for upload in files:
+        if not upload.filename:
+            raise UnsafeArchiveError("Un fichier envoyé n'a pas de nom.")
+        remaining = replace(
+            settings,
+            max_archive_files=max(1, settings.max_archive_files - extracted_count),
+            max_extracted_bytes=max(1, settings.max_extracted_bytes - extracted_bytes),
+        )
+        upload.file.seek(0, 2)
+        uploaded_size = upload.file.tell()
+        upload.file.seek(0)
+        extracted_count += add_uploaded_file(
+            upload.file,
+            upload.filename,
+            input_dir,
+            remaining,
+        )
+        if extracted_count > settings.max_archive_files:
+            raise UnsafeArchiveError("L'archive contient trop de fichiers.")
+        if is_archive_name(upload.filename):
+            extracted_bytes = sum(
+                path.stat().st_size for path in input_dir.rglob("*") if path.is_file()
+            )
+        else:
+            extracted_bytes += uploaded_size
+        if extracted_bytes > settings.max_extracted_bytes:
+            raise UnsafeArchiveError("La taille décompressée dépasse la limite autorisée.")
+
+
 @app.post("/api/jobs", status_code=202)
 async def create_job(
     user: Annotated[User, Depends(require_user)],
@@ -370,11 +430,10 @@ async def create_job(
 
     cleanup_expired_data()
 
-    total_upload_bytes = 0
-    for upload in files:
-        upload.file.seek(0, 2)
-        total_upload_bytes += upload.file.tell()
-        upload.file.seek(0)
+    total_upload_bytes = await asyncio.to_thread(
+        _sum_upload_sizes,
+        files,
+    )
     if total_upload_bytes > settings.max_upload_bytes:
         raise HTTPException(
             status_code=413,
@@ -384,44 +443,22 @@ async def create_job(
     job_id = uuid.uuid4().hex
     user_data_dir = settings.data_dir / "users" / user.user_id
     workspace = user_data_dir / "jobs" / job_id
+    jobs_root = user_data_dir / "jobs"
+    user_data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    jobs_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    workspace = jobs_root / job_id
     input_dir = workspace / "input"
-    input_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+    workspace.mkdir(mode=0o700)
+    input_dir.mkdir(mode=0o700)
     os.chmod(user_data_dir, 0o700)
+    os.chmod(jobs_root, 0o700)
     os.chmod(workspace, 0o700)
     os.chmod(input_dir, 0o700)
 
-    extracted_count = 0
-    extracted_bytes = 0
     try:
-        for upload in files:
-            if not upload.filename:
-                raise UnsafeArchiveError("Un fichier envoyé n'a pas de nom.")
-            remaining = replace(
-                settings,
-                max_archive_files=max(1, settings.max_archive_files - extracted_count),
-                max_extracted_bytes=max(1, settings.max_extracted_bytes - extracted_bytes),
-            )
-            upload.file.seek(0, 2)
-            uploaded_size = upload.file.tell()
-            upload.file.seek(0)
-            extracted_count += add_uploaded_file(
-                upload.file,
-                upload.filename,
-                input_dir,
-                remaining,
-            )
-            if extracted_count > settings.max_archive_files:
-                raise UnsafeArchiveError("L'archive contient trop de fichiers.")
-            if is_archive_name(upload.filename):
-                extracted_bytes = sum(
-                    path.stat().st_size for path in input_dir.rglob("*") if path.is_file()
-                )
-            else:
-                extracted_bytes += uploaded_size
-            if extracted_bytes > settings.max_extracted_bytes:
-                raise UnsafeArchiveError("La taille décompressée dépasse la limite autorisée.")
+        await asyncio.to_thread(_stage_uploads, files, input_dir)
     except (UnsafeArchiveError, OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as exc:
-        shutil.rmtree(workspace, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, workspace, ignore_errors=True)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         for upload in files:
@@ -446,7 +483,9 @@ async def create_job(
 
     created_at = datetime.now(UTC)
     date_part = created_at.strftime("%Y%m%d_%H%M%S")
-    safe_username = re.sub(r"[^a-z0-9_-]+", "_", user.username.casefold()).strip("_")[:24]
+    safe_username = (
+        re.sub(r"[^a-z0-9_-]+", "_", user.username.casefold()).strip("_")[:24] or "user"
+    )
     output_filename = f"{safe_username}_{date_part}_{job_id[:8]}.zip"
     job = Job(
         job_id=job_id,
@@ -455,7 +494,6 @@ async def create_job(
         output_filename=output_filename,
         created_at=created_at.isoformat(),
     )
-    job_store.add(job)
     options = ProcessingOptions(
         overwrite=overwrite,
         prefer_synced=prefer_synced,
