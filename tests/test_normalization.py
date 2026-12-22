@@ -61,9 +61,7 @@ def test_fuzzy_match_uses_artist_title_and_duration() -> None:
 
 def test_artist_mismatch_reduces_confidence() -> None:
     track = TrackMetadata(Path("track.mp3"), "Stay", "Artist One", "", 180.0)
-    candidate = LyricsCandidate(
-        "Stay", "Artist Two", "", 180.0, "Lyrics", None, False, "test"
-    )
+    candidate = LyricsCandidate("Stay", "Artist Two", "", 180.0, "Lyrics", None, False, "test")
     assert score_candidate(track, candidate) < 90.0
 
 
