@@ -52,6 +52,8 @@ class JobStore:
         with self._lock, self._connection() as connection:
             self._jobs[job.job_id] = job
             self._save(connection, job)
+            for position, result in enumerate(job.results):
+                self._save_result(connection, job.job_id, position, result)
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:
@@ -73,6 +75,8 @@ class JobStore:
             job = self._jobs.get(job_id)
             if job is None:
                 return
+            position = len(job.results)
+            self._save_result(connection, job_id, position, result)
             job.results.append(result)
             job.processed += 1
             if result.status in {"lyrics_added", "lyrics_added_synced"}:
@@ -100,8 +104,7 @@ class JobStore:
         if keep_days <= 0 or max_jobs <= 0:
             raise ValueError("Job retention limits must be greater than zero.")
 
-        now = datetime.now(UTC)
-        cutoff = now - timedelta(days=keep_days)
+        cutoff = datetime.now(UTC) - timedelta(days=keep_days)
         removed: list[Job] = []
         with self._lock, self._connection() as connection:
             terminal = [
@@ -141,6 +144,7 @@ class JobStore:
         try:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=NORMAL")
+            connection.execute("PRAGMA foreign_keys=ON")
             yield connection
             connection.commit()
         except Exception:
@@ -164,20 +168,56 @@ class JobStore:
                     not_found INTEGER NOT NULL,
                     duplicates INTEGER NOT NULL,
                     errors INTEGER NOT NULL,
-                    results_json TEXT NOT NULL,
+                    results_json TEXT NOT NULL DEFAULT '[]',
                     error_message TEXT,
                     created_at TEXT NOT NULL
                 )"""
+            )
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(jobs)")
+            }
+            if "results_json" not in columns:
+                connection.execute(
+                    "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT '[]'"
+                )
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS job_results (
+                    job_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY(job_id, position),
+                    FOREIGN KEY(job_id) REFERENCES jobs(job_id) ON DELETE CASCADE
+                )"""
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at)"
             )
         self._jobs: dict[str, Job] = {}
 
     def _load_jobs(self) -> None:
         with self._lock, self._connection() as connection:
             rows = connection.execute("SELECT * FROM jobs").fetchall()
+            result_rows = connection.execute(
+                "SELECT job_id, position, payload_json FROM job_results ORDER BY position"
+            ).fetchall()
+            results_by_job: dict[str, list[FileResult]] = {}
+            for result_row in result_rows:
+                try:
+                    result = FileResult(**json.loads(result_row["payload_json"]))
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+                results_by_job.setdefault(result_row["job_id"], []).append(result)
+
             for row in rows:
                 try:
-                    result_data = json.loads(row["results_json"])
-                    results = [FileResult(**item) for item in result_data]
+                    results = results_by_job.get(row["job_id"], [])
+                    # Migrate reports written by the previous JSON-column implementation.
+                    if not results and row["results_json"] and row["results_json"] != "[]":
+                        legacy = json.loads(row["results_json"])
+                        results = [FileResult(**item) for item in legacy]
+                        for position, result in enumerate(results):
+                            self._save_result(connection, row["job_id"], position, result)
+
                     job = Job(
                         job_id=row["job_id"],
                         workspace=Path(row["workspace"]),
@@ -195,7 +235,6 @@ class JobStore:
                         created_at=row["created_at"],
                     )
                 except (KeyError, TypeError, ValueError, json.JSONDecodeError):
-                    # An unreadable history row must not prevent the service from starting.
                     connection.execute("DELETE FROM jobs WHERE job_id = ?", (row["job_id"],))
                     continue
 
@@ -205,7 +244,7 @@ class JobStore:
                     job.error_message = (
                         "Ce traitement a été interrompu par un redémarrage du serveur. "
                         "Les fichiers d'origine restent dans le dossier du travail ; "
-                        "relance un nouvel envoi pour reprendre le traitement."
+                        "renvoie-les pour relancer le traitement."
                     )
                     self._save(connection, job)
                 self._jobs[job.job_id] = job
@@ -216,7 +255,7 @@ class JobStore:
             """INSERT INTO jobs (
                 job_id, workspace, status, phase, total, processed, added, skipped,
                 not_found, duplicates, errors, results_json, error_message, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
             ON CONFLICT(job_id) DO UPDATE SET
                 workspace=excluded.workspace,
                 status=excluded.status,
@@ -228,7 +267,6 @@ class JobStore:
                 not_found=excluded.not_found,
                 duplicates=excluded.duplicates,
                 errors=excluded.errors,
-                results_json=excluded.results_json,
                 error_message=excluded.error_message,
                 created_at=excluded.created_at""",
             (
@@ -243,9 +281,25 @@ class JobStore:
                 job.not_found,
                 job.duplicates,
                 job.errors,
-                json.dumps([asdict(item) for item in job.results], ensure_ascii=False),
                 job.error_message,
                 job.created_at,
+            ),
+        )
+
+    @staticmethod
+    def _save_result(
+        connection: sqlite3.Connection,
+        job_id: str,
+        position: int,
+        result: FileResult,
+    ) -> None:
+        connection.execute(
+            """INSERT OR REPLACE INTO job_results (job_id, position, payload_json)
+               VALUES (?, ?, ?)""",
+            (
+                job_id,
+                position,
+                json.dumps(asdict(result), ensure_ascii=False),
             ),
         )
 
