@@ -6,6 +6,8 @@ import hashlib
 import secrets
 import sqlite3
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -221,37 +223,25 @@ class AuthStore:
                 )"""
             )
 
-    def _connection(self):
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.database_path, timeout=30)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA synchronous=NORMAL")
         try:
-            self.database_path.chmod(0o600)
-        except OSError:
-            pass
-        return _SQLiteConnection(connection)
-
-
-class _SQLiteConnection:
-    """Small context manager that commits or rolls back and always closes SQLite."""
-
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self.connection = connection
-
-    def __enter__(self) -> sqlite3.Connection:
-        return self.connection
-
-    def __exit__(self, exc_type, exc_value, traceback) -> bool:
-        try:
-            if exc_type is None:
-                self.connection.commit()
-            else:
-                self.connection.rollback()
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA synchronous=NORMAL")
+            try:
+                self.database_path.chmod(0o600)
+            except OSError:
+                pass
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
         finally:
-            self.connection.close()
-        return False
+            connection.close()
 
 
 def hash_password(password: str) -> str:

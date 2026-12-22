@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 import os
@@ -13,16 +12,18 @@ import tarfile
 import threading
 import uuid
 import zipfile
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.types import RequestResponseEndpoint
 
 from autolyrics.archives import (
     UnsafeArchiveError,
@@ -62,7 +63,7 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 auth_store = AuthStore(settings.data_dir / "accounts.sqlite3")
 job_store = JobStore(settings.data_dir / "jobs.sqlite3")
-executor = __import__("concurrent.futures").futures.ThreadPoolExecutor(
+executor = ThreadPoolExecutor(
     max_workers=settings.max_concurrent_jobs,
     thread_name_prefix="autolyrics",
 )
@@ -178,14 +179,17 @@ def require_user(request: Request) -> User:
 
 
 @app.middleware("http")
-async def security_headers(request: Request, call_next):
+async def security_headers(
+    request: Request,
+    call_next: RequestResponseEndpoint,
+) -> Response:
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data:; object-src 'none'; base-uri 'self'; "
         "frame-ancestors 'none'; form-action 'self'"
     )
@@ -325,7 +329,6 @@ async def list_jobs(
 
 @app.post("/api/jobs", status_code=202)
 async def create_job(
-    request: Request,
     user: Annotated[User, Depends(require_user)],
     files: Annotated[list[UploadFile], File(description="Fichiers audio ou archives ZIP/TAR")],
     overwrite: Annotated[bool, Form()] = False,
@@ -343,10 +346,7 @@ async def create_job(
     if not 50.0 <= min_confidence <= 100.0:
         raise HTTPException(status_code=422, detail="La confiance minimale doit être comprise entre 50 et 100.")
 
-    job_store.prune(
-        keep_days=settings.job_retention_days,
-        max_jobs_per_user=settings.max_stored_jobs_per_user,
-    )
+    cleanup_expired_data()
     if job_store.count_active(user.user_id) >= settings.max_active_jobs_per_user:
         raise HTTPException(
             status_code=429,
@@ -381,12 +381,7 @@ async def create_job(
         for upload in files:
             if not upload.filename:
                 raise UnsafeArchiveError("Un fichier envoyé n'a pas de nom.")
-            remaining = settings.model_copy(
-                update={
-                    "max_archive_files": max(1, settings.max_archive_files - extracted_count),
-                    "max_extracted_bytes": max(1, settings.max_extracted_bytes - extracted_bytes),
-                }
-            ) if hasattr(settings, "model_copy") else __import__("dataclasses").replace(
+            remaining = replace(
                 settings,
                 max_archive_files=max(1, settings.max_archive_files - extracted_count),
                 max_extracted_bytes=max(1, settings.max_extracted_bytes - extracted_bytes),
@@ -479,7 +474,7 @@ async def get_job_results(
     job = job_store.get(job_id, user.user_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Traitement introuvable.")
-    return {"results": [asdict_result for asdict_result in job_store.as_dict(job)["results"]]}
+    return {"results": job_store.as_dict(job)["results"]}
 
 
 @app.get("/api/jobs/{job_id}/download")
