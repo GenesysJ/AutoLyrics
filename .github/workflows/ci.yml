@@ -60,7 +60,7 @@ jobs:
       - name: Auditer les dépendances
         run: |
           python -m pip install pip-audit
-          pip-audit
+          pip-audit --skip-editable
 
   docker:
     name: Construction de l'image Docker
