@@ -47,24 +47,41 @@ class Settings:
     provider_delay_seconds: float
     enable_musicbrainz: bool
     musicbrainz_delay_seconds: float
-    auth_username: str | None = None
-    auth_password: str | None = None
-    job_retention_days: int = 30
-    max_stored_jobs: int = 100
+    job_retention_days: int = 10
+    max_stored_jobs_per_user: int = 100
+    session_lifetime_days: int = 7
+    allow_registration: bool = True
+    cookie_secure: bool = True
+    max_concurrent_jobs: int = 2
+    max_active_jobs_per_user: int = 2
+    max_pending_jobs: int = 20
 
     def __post_init__(self) -> None:
-        """Reject unsafe or nonsensical resource, network and auth settings."""
+        """Reject unsafe or nonsensical resource, network and retention settings."""
         positive_limits = {
             "max_upload_bytes": self.max_upload_bytes,
             "max_extracted_bytes": self.max_extracted_bytes,
             "max_archive_files": self.max_archive_files,
             "max_upload_files": self.max_upload_files,
-            "job_retention_days": self.job_retention_days,
-            "max_stored_jobs": self.max_stored_jobs,
+            "max_stored_jobs_per_user": self.max_stored_jobs_per_user,
+            "session_lifetime_days": self.session_lifetime_days,
+            "max_concurrent_jobs": self.max_concurrent_jobs,
+            "max_active_jobs_per_user": self.max_active_jobs_per_user,
+            "max_pending_jobs": self.max_pending_jobs,
         }
         for name, value in positive_limits.items():
             if value <= 0:
                 raise ValueError(f"{name} must be greater than zero.")
+        if self.job_retention_days < 1 or self.job_retention_days > 10:
+            raise ValueError("job_retention_days must be between 1 and 10 days.")
+        if self.session_lifetime_days > 30:
+            raise ValueError("session_lifetime_days must not exceed 30 days.")
+        if self.max_concurrent_jobs > 8:
+            raise ValueError("max_concurrent_jobs must not exceed 8.")
+        if self.max_active_jobs_per_user > 5:
+            raise ValueError("max_active_jobs_per_user must not exceed 5.")
+        if self.max_upload_files > 1000:
+            raise ValueError("max_upload_files must not exceed 1000.")
         if not math.isfinite(self.http_timeout_seconds) or self.http_timeout_seconds <= 0:
             raise ValueError("http_timeout_seconds must be a finite positive number.")
         if not math.isfinite(self.provider_delay_seconds) or self.provider_delay_seconds < 0:
@@ -77,40 +94,35 @@ class Settings:
         if not self.user_agent.strip():
             raise ValueError("user_agent must not be empty.")
 
-        if bool(self.auth_username) != bool(self.auth_password):
-            raise ValueError("AUTOLYRICS_USERNAME and AUTOLYRICS_PASSWORD must be set together.")
-        if self.auth_password is not None and len(self.auth_password) < 12:
-            raise ValueError("AUTOLYRICS_PASSWORD must contain at least 12 characters.")
-
     @classmethod
     def from_env(cls) -> Settings:
         """Build settings from environment variables."""
-        app_id = os.getenv("LRCLIB_APP_ID", "").strip() or None
-        api_key = os.getenv("LRCLIB_API_KEY", "").strip() or None
-        username = os.getenv("AUTOLYRICS_USERNAME", "").strip() or None
-        password = os.getenv("AUTOLYRICS_PASSWORD", "") or None
         return cls(
             data_dir=Path(os.getenv("DATA_DIR", "./data")).expanduser(),
-            lrclib_app_id=app_id,
-            lrclib_api_key=api_key,
+            lrclib_app_id=os.getenv("LRCLIB_APP_ID", "").strip() or None,
+            lrclib_api_key=os.getenv("LRCLIB_API_KEY", "").strip() or None,
             user_agent=os.getenv(
                 "AUTOLYRICS_USER_AGENT",
-                "AutoLyrics/2.2.0 (https://github.com/GenesysJ/AutoLyrics)",
+                "AutoLyrics/2.4.0 (https://github.com/GenesysJ/AutoLyrics)",
             ),
             enable_lyrics_ovh=_get_bool("ENABLE_LYRICS_OVH", True),
             enable_lyricsdb=_get_bool("ENABLE_LYRICSDB", True),
             max_upload_bytes=_get_int("MAX_UPLOAD_BYTES", 2 * 1024**3),
             max_extracted_bytes=_get_int("MAX_EXTRACTED_BYTES", 5 * 1024**3),
             max_archive_files=_get_int("MAX_ARCHIVE_FILES", 10_000),
-            max_upload_files=_get_int("MAX_UPLOAD_FILES", 5_000),
+            max_upload_files=_get_int("MAX_UPLOAD_FILES", 1_000),
             http_timeout_seconds=_get_float("HTTP_TIMEOUT_SECONDS", 12.0),
             provider_delay_seconds=_get_float("PROVIDER_DELAY_SECONDS", 0.75),
             enable_musicbrainz=_get_bool("ENABLE_MUSICBRAINZ", True),
             musicbrainz_delay_seconds=_get_float("MUSICBRAINZ_DELAY_SECONDS", 1.05),
-            auth_username=username,
-            auth_password=password,
-            job_retention_days=_get_int("JOB_RETENTION_DAYS", 30),
-            max_stored_jobs=_get_int("MAX_STORED_JOBS", 100),
+            job_retention_days=_get_int("JOB_RETENTION_DAYS", 10),
+            max_stored_jobs_per_user=_get_int("MAX_STORED_JOBS_PER_USER", 100),
+            session_lifetime_days=_get_int("SESSION_LIFETIME_DAYS", 7),
+            allow_registration=_get_bool("ALLOW_REGISTRATION", True),
+            cookie_secure=_get_bool("COOKIE_SECURE", True),
+            max_concurrent_jobs=_get_int("MAX_CONCURRENT_JOBS", 2),
+            max_active_jobs_per_user=_get_int("MAX_ACTIVE_JOBS_PER_USER", 2),
+            max_pending_jobs=_get_int("MAX_PENDING_JOBS", 20),
         )
 
 
