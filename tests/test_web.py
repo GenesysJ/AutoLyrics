@@ -6,6 +6,7 @@ from dataclasses import replace
 from io import BytesIO
 
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 import autolyrics.web.app as web_app
 from autolyrics.auth import AuthStore
@@ -289,6 +290,55 @@ def test_cleanup_removes_old_temporary_uploads_but_keeps_recent_files(
     assert not expired.exists()
     assert recent.is_file()
 
+
+
+
+def _origin_request(origin: str, host: str = "localhost:8000") -> Request:
+    return Request(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/auth/login",
+            "raw_path": b"/api/auth/login",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [
+                (b"host", host.encode()),
+                (b"origin", origin.encode()),
+            ],
+            "client": ("127.0.0.1", 12345),
+            "server": ("localhost", 8000),
+        }
+    )
+
+
+def test_secure_cookie_mode_allows_only_same_origin_localhost_over_http(monkeypatch) -> None:
+    monkeypatch.setattr(web_app, "settings", replace(web_app.settings, cookie_secure=True))
+
+    web_app._validate_same_origin(_origin_request("http://localhost:8000"))
+    web_app._validate_same_origin(_origin_request("https://localhost:8000"))
+
+    with pytest.raises(HTTPException, match="HTTPS"):
+        web_app._validate_same_origin(
+            _origin_request("http://nas.example:8000", host="nas.example:8000")
+        )
+
+
+def test_expired_legacy_single_user_workspaces_are_removed(tmp_path, monkeypatch) -> None:
+    _configure_test_storage(tmp_path, monkeypatch)
+    legacy_root = tmp_path / "jobs"
+    old_workspace = legacy_root / "old-job" / "input"
+    old_workspace.mkdir(parents=True)
+    (old_workspace / "track.mp3").write_bytes(b"old")
+    old_timestamp = time.time() - 11 * 24 * 60 * 60
+    os.utime(legacy_root / "old-job", (old_timestamp, old_timestamp))
+
+    web_app.cleanup_expired_data()
+
+    assert not (legacy_root / "old-job").exists()
 
 def test_docs_are_disabled_on_self_hosted_instance() -> None:
     client = TestClient(web_app.app)

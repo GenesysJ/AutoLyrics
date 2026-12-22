@@ -228,17 +228,29 @@ def _validate_password(password: str) -> None:
 
 
 def _validate_same_origin(request: Request) -> None:
-    """Reject cross-origin account creation and login requests."""
+    """Reject cross-origin account requests; allow HTTP only on local loopback hosts."""
     origin = request.headers.get("origin")
     if origin:
         parsed = urlsplit(origin)
         request_host = request.headers.get("host", "").casefold()
-        if not parsed.netloc or parsed.netloc.casefold() != request_host:
+        if (
+            not parsed.netloc
+            or parsed.netloc.casefold() != request_host
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+        ):
             raise HTTPException(status_code=403, detail="Origine de requête non autorisée.")
-        if settings.cookie_secure and parsed.scheme != "https":
-            raise HTTPException(status_code=403, detail="Une connexion HTTPS est requise.")
         if parsed.scheme not in {"http", "https"}:
             raise HTTPException(status_code=403, detail="Origine de requête non autorisée.")
+
+        local_host = (parsed.hostname or "").casefold() in {"localhost", "127.0.0.1", "::1"}
+        if settings.cookie_secure and parsed.scheme != "https" and not (
+            parsed.scheme == "http" and local_host
+        ):
+            raise HTTPException(status_code=403, detail="Une connexion HTTPS est requise.")
     elif request.headers.get("sec-fetch-site", "").casefold() == "cross-site":
         raise HTTPException(status_code=403, detail="Origine de requête non autorisée.")
 
@@ -842,6 +854,23 @@ def cleanup_expired_data() -> None:
     auth_store.cleanup_expired()
     cutoff = datetime.now(UTC) - timedelta(days=settings.job_retention_days)
     _cleanup_temporary_uploads(cutoff)
+
+    # The single-user release kept workspaces directly under DATA_DIR/jobs.
+    # Retain them only until their ten-day expiry after upgrading to multi-user storage.
+    legacy_jobs_root = settings.data_dir / "jobs"
+    if legacy_jobs_root.is_dir():
+        for item in legacy_jobs_root.iterdir():
+            try:
+                modified_at = datetime.fromtimestamp(item.lstat().st_mtime, UTC)
+                if modified_at >= cutoff:
+                    continue
+                if item.is_dir() and not item.is_symlink():
+                    shutil.rmtree(item, ignore_errors=True)
+                else:
+                    item.unlink(missing_ok=True)
+            except OSError:
+                LOGGER.exception("Unable to remove expired legacy workspace %s", item)
+
     for user in auth_store.list_users():
         user_root = settings.data_dir / "users" / user.user_id
         index_path = user_root / "duplicates.sqlite3"
