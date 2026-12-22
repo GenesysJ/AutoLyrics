@@ -176,7 +176,7 @@ class JobStore:
         cutoff = datetime.now(UTC) - timedelta(days=keep_days)
         removed: list[Job] = []
         with self._lock, self._connection() as connection:
-            expired = [job for job in self._jobs.values() if _parse_datetime(job.created_at) < cutoff]
+            expired = [job for job in self._jobs.values() if _is_expired(job, cutoff)]
             remove_ids = {job.job_id for job in expired}
             terminal = [
                 job
@@ -251,7 +251,7 @@ class JobStore:
             migrations = {
                 "user_id": ("ALTER TABLE jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'legacy'"),
                 "output_filename": "ALTER TABLE jobs ADD COLUMN output_filename TEXT",
-                "results_json": "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT '[]'",
+                "results_json": _RESULTS_JSON_MIGRATION,
             }
             for column, statement in migrations.items():
                 if column not in columns:
@@ -386,6 +386,15 @@ class JobStore:
                 json.dumps(asdict(result), ensure_ascii=False),
             ),
         )
+
+
+_RESULTS_JSON_MIGRATION = (
+    "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT " + "'[]'"
+)
+
+
+def _is_expired(job: Job, cutoff: datetime) -> bool:
+    return _parse_datetime(job.created_at) < cutoff
 
 
 def _parse_datetime(value: str) -> datetime:
