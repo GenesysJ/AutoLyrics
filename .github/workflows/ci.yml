@@ -53,7 +53,9 @@ jobs:
         run: pytest --cov=autolyrics --cov-report=term-missing
 
       - name: Vérifier le JavaScript
-        run: node --check autolyrics/web/static/app.js
+        run: |
+          node --check autolyrics/web/static/app.js
+          node --check autolyrics/web/static/auth.js
 
   docker:
     name: Construction de l'image Docker
