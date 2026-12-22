@@ -196,7 +196,6 @@ def test_registration_can_be_disabled_and_cross_origin_is_rejected(tmp_path, mon
     assert cross_origin.status_code == 403
 
 
-
 def test_upload_gate_limits_concurrent_uploads_per_user_and_globally() -> None:
     gate = UploadGate()
     assert gate.acquire("alice", max_total=2, max_per_user=1) is None
@@ -208,6 +207,8 @@ def test_upload_gate_limits_concurrent_uploads_per_user_and_globally() -> None:
     assert gate.acquire("alice", max_total=2, max_per_user=1) is None
     gate.release("bob")
     gate.release("alice")
+
+
 def test_anonymous_upload_is_rejected_before_multipart_parsing() -> None:
     client = TestClient(web_app.app)
 
