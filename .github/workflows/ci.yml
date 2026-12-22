@@ -44,7 +44,7 @@ jobs:
         run: ruff check .
 
       - name: Vérifier le formatage
-        run: ruff format --check .
+        run: ruff format --check --diff .
 
       - name: Vérifier les types
         run: mypy autolyrics
