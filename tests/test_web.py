@@ -1,3 +1,4 @@
+import asyncio
 import time
 import zipfile
 from dataclasses import replace
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 import autolyrics.web.app as web_app
 from autolyrics.auth import AuthStore
 from autolyrics.job_store import JobStore
+from autolyrics.web.app import UploadBodyLimitMiddleware
 
 
 def _configure_test_storage(tmp_path, monkeypatch) -> None:
@@ -192,6 +194,65 @@ def test_registration_can_be_disabled_and_cross_origin_is_rejected(tmp_path, mon
     )
     assert cross_origin.status_code == 403
 
+
+def test_anonymous_upload_is_rejected_before_multipart_parsing() -> None:
+    client = TestClient(web_app.app)
+
+    response = client.post(
+        "/api/jobs",
+        content=b"this is deliberately not a valid multipart body",
+        headers={"Content-Type": "multipart/form-data; boundary=invalid"},
+    )
+
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_streaming_upload_limit_rejects_body_without_content_length() -> None:
+    sent = []
+    messages = [
+        {"type": "http.request", "body": b"1234", "more_body": True},
+        {"type": "http.request", "body": b"5678", "more_body": False},
+    ]
+
+    async def receive():
+        return messages.pop(0)
+
+    async def endpoint(scope, receive, send):
+        while True:
+            message = await receive()
+            if not message.get("more_body", False):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = UploadBodyLimitMiddleware(endpoint, maximum_size=5)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/jobs",
+        "raw_path": b"/api/jobs",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 80),
+    }
+
+    asyncio.run(middleware(scope, receive, send))
+
+    response_start = next(message for message in sent if message["type"] == "http.response.start")
+    headers = {key.decode().lower(): value.decode() for key, value in response_start["headers"]}
+    assert response_start["status"] == 413
+    assert headers["cache-control"] == "no-store"
+    assert headers["x-content-type-options"] == "nosniff"
 
 def test_docs_are_disabled_on_self_hosted_instance() -> None:
     client = TestClient(web_app.app)
