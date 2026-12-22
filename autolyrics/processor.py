@@ -319,7 +319,7 @@ class LyricsProcessor:
                     matched_artist=candidate.artist,
                     matched_album=candidate.album or metadata.album or None,
                     verification_passed=True,
-                    **_metadata_fields(metadata, include_album=False),
+                    **_extra_metadata_fields(metadata),
                 ), digest
 
             lyrics, requested_synced = _select_lyrics(candidate, options.prefer_synced)
@@ -333,7 +333,7 @@ class LyricsProcessor:
                     matched_title=candidate.title,
                     matched_artist=candidate.artist,
                     matched_album=candidate.album or metadata.album or None,
-                    **_metadata_fields(metadata, include_album=False),
+                    **_extra_metadata_fields(metadata),
                 ), digest
 
             backup = backup_file(path)
@@ -362,7 +362,7 @@ class LyricsProcessor:
                 matched_album=candidate.album or metadata.album or None,
                 verified_tag=tag_name,
                 verification_passed=True,
-                **_metadata_fields(metadata, include_album=False),
+                **_extra_metadata_fields(metadata),
             ), digest
         except Exception as exc:
             LOGGER.exception("Failed to process %s", path)
@@ -468,13 +468,28 @@ def _durations_match(left: float | None, right: float | None) -> bool:
     return abs(left - right) <= 2.5
 
 
-class MetadataFields(TypedDict, total=False):
-    """Optional metadata fields that can safely be expanded into FileResult."""
+class ExtraMetadataFields(TypedDict, total=False):
+    """Metadata fields that do not overlap with matched title/artist/album arguments."""
 
     composer: str | None
     movie_title: str | None
     metadata_source: str | None
+
+
+class MetadataFields(ExtraMetadataFields, total=False):
+    """Optional metadata fields that can safely be expanded into FileResult."""
+
     matched_album: str | None
+
+
+def _extra_metadata_fields(metadata: TrackMetadata | None) -> ExtraMetadataFields:
+    if metadata is None:
+        return {}
+    return {
+        "composer": metadata.composer or None,
+        "movie_title": metadata.movie_title or None,
+        "metadata_source": metadata.metadata_source,
+    }
 
 
 def _metadata_fields(
@@ -482,14 +497,8 @@ def _metadata_fields(
     *,
     include_album: bool = True,
 ) -> MetadataFields:
-    if metadata is None:
-        return {}
-    fields: MetadataFields = {
-        "composer": metadata.composer or None,
-        "movie_title": metadata.movie_title or None,
-        "metadata_source": metadata.metadata_source,
-    }
-    if include_album:
+    fields: MetadataFields = dict(_extra_metadata_fields(metadata))
+    if include_album and metadata is not None:
         fields["matched_album"] = metadata.album or None
     return fields
 
