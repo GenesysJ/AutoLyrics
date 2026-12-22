@@ -231,6 +231,7 @@ class AuthStore:
             connection.execute("PRAGMA foreign_keys=ON")
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=NORMAL")
+            connection.execute("PRAGMA secure_delete=ON")
             try:
                 self.database_path.chmod(0o600)
             except OSError:

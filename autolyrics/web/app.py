@@ -369,16 +369,6 @@ async def create_job(
         )
 
     cleanup_expired_data()
-    if job_store.count_active(user.user_id) >= settings.max_active_jobs_per_user:
-        raise HTTPException(
-            status_code=429,
-            detail="Tu as déjà atteint le nombre maximal de traitements simultanés.",
-        )
-    if job_store.count_active() >= settings.max_pending_jobs:
-        raise HTTPException(
-            status_code=503,
-            detail="Le serveur a trop de traitements en attente. Réessaie dans quelques minutes.",
-        )
 
     total_upload_bytes = 0
     for upload in files:
@@ -437,6 +427,23 @@ async def create_job(
         for upload in files:
             await upload.close()
 
+    reservation_error = job_store.reserve_slot(
+        user.user_id,
+        max_per_user=settings.max_active_jobs_per_user,
+        max_total=settings.max_pending_jobs,
+    )
+    if reservation_error is not None:
+        shutil.rmtree(workspace, ignore_errors=True)
+        if reservation_error == "user":
+            raise HTTPException(
+                status_code=429,
+                detail="Tu as déjà atteint le nombre maximal de traitements simultanés.",
+            )
+        raise HTTPException(
+            status_code=503,
+            detail="Le serveur a trop de traitements en attente. Réessaie dans quelques minutes.",
+        )
+
     created_at = datetime.now(UTC)
     date_part = created_at.strftime("%Y%m%d_%H%M%S")
     safe_username = re.sub(r"[^a-z0-9_-]+", "_", user.username.casefold()).strip("_")[:24]
@@ -459,6 +466,7 @@ async def create_job(
         normalize_existing_lyrics=normalize_existing_lyrics,
     )
     try:
+        job_store.add(job)
         executor.submit(
             _run_job,
             job_id,
@@ -468,17 +476,20 @@ async def create_job(
             output_filename,
             options,
         )
-    except RuntimeError as exc:
+    except Exception as exc:
         job_store.update(
             job_id,
             status="failed",
             phase="Server unavailable",
             error_message="Le serveur n'a pas pu démarrer le traitement.",
         )
+        shutil.rmtree(workspace, ignore_errors=True)
         raise HTTPException(
             status_code=503,
             detail="Le serveur ne peut pas démarrer le traitement.",
         ) from exc
+    finally:
+        job_store.release_slot(user.user_id)
 
     return {"job_id": job_id, "status": "queued"}
 
@@ -548,17 +559,23 @@ def _run_job(
             phase="Lecture des métadonnées audio",
             total=audio_count,
         )
+        def record_progress(_index: int, _total: int, result) -> None:
+            if not job_store.append_result(job_id, result):
+                raise RuntimeError("Ce traitement a expiré et ses données ont été supprimées.")
+
         summary = processor.process_directory(
             input_dir,
             options,
-            progress_callback=lambda _index, _total, result: job_store.append_result(
-                job_id, result
-            ),
+            progress_callback=record_progress,
             job_id=job_id,
         )
+        if job_store.get(job_id, user_id) is None:
+            return
         if summary.processed_files != summary.total_audio_files:
             raise RuntimeError("Not all audio files reached a terminal processing state.")
         job_store.update(job_id, status="packaging", phase="Création de l'archive ZIP")
+        if job_store.get(job_id, user_id) is None:
+            return
         create_output_archive(input_dir, output_path)
         job_store.update(job_id, status="completed", phase="Prêt à télécharger")
     except Exception:
@@ -575,6 +592,17 @@ def _run_job(
     finally:
         if processor is not None:
             processor.close()
+
+
+def cleanup_legacy_shared_index() -> None:
+    """Remove the pre-multi-user global index, which contains shared absolute paths."""
+    legacy_index = settings.data_dir / "duplicates.sqlite3"
+    for suffix in ("", "-wal", "-shm"):
+        candidate = Path(f"{legacy_index}{suffix}")
+        try:
+            candidate.unlink(missing_ok=True)
+        except OSError:
+            LOGGER.exception("Unable to remove the legacy shared duplicate index")
 
 
 def cleanup_expired_data() -> None:
@@ -616,8 +644,9 @@ def _retention_worker(stop: threading.Event) -> None:
             LOGGER.exception("Scheduled retention cleanup failed")
 
 
-# Clean immediately on startup, then every five minutes even when nobody visits the application.
+# Remove the old cross-account index from the single-user version, then apply retention.
 try:
+    cleanup_legacy_shared_index()
     cleanup_expired_data()
     for account in auth_store.list_users():
         index_path = settings.data_dir / "users" / account.user_id / "duplicates.sqlite3"
