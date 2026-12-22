@@ -3,13 +3,13 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "lyric-batcher"
-version = "1.0.0"
-description = "Batch lyric enrichment for audio files with fuzzy matching and a Docker-ready web UI."
+name = "autolyrics"
+version = "2.2.0"
+description = "A bilingual, Docker-ready audio lyrics tagger with multi-source fuzzy matching and verified writes."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "GPL-3.0-or-later" }
-authors = [{ name = "Lyric Batcher contributors" }]
+authors = [{ name = "AutoLyrics contributors" }]
 dependencies = [
   "fastapi>=0.115,<1.0",
   "httpx>=0.27,<1.0",
@@ -29,11 +29,11 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["lyric_batcher"]
+packages = ["autolyrics"]
 
 [tool.ruff]
 line-length = 100
-src = ["lyric_batcher", "tests"]
+src = ["autolyrics", "tests"]
 target-version = "py312"
 
 [tool.ruff.lint]

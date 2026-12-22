@@ -1,7 +1,7 @@
 services:
-  lyric-batcher:
+  autolyrics:
     build: .
-    container_name: lyric-batcher
+    container_name: autolyrics
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
@@ -9,8 +9,11 @@ services:
       DATA_DIR: /data
       LRCLIB_APP_ID: ${LRCLIB_APP_ID:-}
       LRCLIB_API_KEY: ${LRCLIB_API_KEY:-}
-      LYRIC_BATCHER_USER_AGENT: ${LYRIC_BATCHER_USER_AGENT:-LyricBatcher/1.0.0 (https://example.invalid/lyric-batcher)}
+      AUTOLYRICS_USER_AGENT: ${AUTOLYRICS_USER_AGENT:-AutoLyrics/2.2.0 (https://github.com/)}
       ENABLE_LYRICS_OVH: ${ENABLE_LYRICS_OVH:-true}
+      ENABLE_LYRICSDB: ${ENABLE_LYRICSDB:-true}
+      ENABLE_MUSICBRAINZ: ${ENABLE_MUSICBRAINZ:-true}
+      MUSICBRAINZ_DELAY_SECONDS: ${MUSICBRAINZ_DELAY_SECONDS:-1.05}
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-2147483648}
       MAX_EXTRACTED_BYTES: ${MAX_EXTRACTED_BYTES:-5368709120}
       MAX_ARCHIVE_FILES: ${MAX_ARCHIVE_FILES:-10000}
@@ -18,7 +21,7 @@ services:
       HTTP_TIMEOUT_SECONDS: ${HTTP_TIMEOUT_SECONDS:-12}
       PROVIDER_DELAY_SECONDS: ${PROVIDER_DELAY_SECONDS:-0.75}
     volumes:
-      - lyric-batcher-data:/data
+      - autolyrics-data:/data
 
 volumes:
-  lyric-batcher-data:
+  autolyrics-data:
