@@ -8,6 +8,7 @@ import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict
 
 from autolyrics.audio import (
     backup_file,
@@ -77,6 +78,7 @@ class LyricsProcessor:
         batch_identities: dict[str, tuple[Path, float | None]] = {}
 
         for index, path in enumerate(audio_files, start=1):
+            result: FileResult | None = None
             try:
                 digest = hash_file(path)
                 original_metadata = read_track_metadata(path)
@@ -88,9 +90,6 @@ class LyricsProcessor:
                 )
                 digest = None
                 original_metadata = None
-            else:
-                result = None
-
             if result is None and options.skip_duplicates and digest:
                 previous_path = batch_hashes.get(digest)
                 duplicate_kind = "sha256" if previous_path else None
@@ -127,9 +126,7 @@ class LyricsProcessor:
                             "the audio stream was preserved."
                         )
                     else:
-                        message = (
-                            "Duplicate track detected. This audio copy was kept unchanged."
-                        )
+                        message = "Duplicate track detected. This audio copy was kept unchanged."
                     result = FileResult(
                         filename=str(path.relative_to(root)),
                         status="duplicate",
@@ -306,7 +303,7 @@ class LyricsProcessor:
                     matched_title=candidate.title,
                     matched_artist=candidate.artist,
                     matched_album=candidate.album or metadata.album or None,
-                    **_metadata_fields(metadata, include_album=False),
+                    **_extra_metadata_fields(metadata),
                 ), digest
 
             if candidate.instrumental:
@@ -314,8 +311,7 @@ class LyricsProcessor:
                     filename=relative_name,
                     status="instrumental",
                     message=(
-                        "The catalog marks this recording as instrumental; "
-                        "no lyrics tag was added."
+                        "The catalog marks this recording as instrumental; no lyrics tag was added."
                     ),
                     source=candidate.source,
                     confidence=confidence,
@@ -323,7 +319,7 @@ class LyricsProcessor:
                     matched_artist=candidate.artist,
                     matched_album=candidate.album or metadata.album or None,
                     verification_passed=True,
-                    **_metadata_fields(metadata, include_album=False),
+                    **_extra_metadata_fields(metadata),
                 ), digest
 
             lyrics, requested_synced = _select_lyrics(candidate, options.prefer_synced)
@@ -337,7 +333,7 @@ class LyricsProcessor:
                     matched_title=candidate.title,
                     matched_artist=candidate.artist,
                     matched_album=candidate.album or metadata.album or None,
-                    **_metadata_fields(metadata, include_album=False),
+                    **_extra_metadata_fields(metadata),
                 ), digest
 
             backup = backup_file(path)
@@ -366,7 +362,7 @@ class LyricsProcessor:
                 matched_album=candidate.album or metadata.album or None,
                 verified_tag=tag_name,
                 verification_passed=True,
-                **_metadata_fields(metadata, include_album=False),
+                **_extra_metadata_fields(metadata),
             ), digest
         except Exception as exc:
             LOGGER.exception("Failed to process %s", path)
@@ -392,8 +388,7 @@ class LyricsProcessor:
             if candidate is None:
                 continue
             has_lyrics = bool(
-                (candidate.plain_lyrics or "").strip()
-                or (candidate.synced_lyrics or "").strip()
+                (candidate.plain_lyrics or "").strip() or (candidate.synced_lyrics or "").strip()
             )
             if not candidate.instrumental and not has_lyrics:
                 continue
@@ -411,9 +406,7 @@ def _reuse_processed_tags(source: Path, destination: Path) -> bool:
     source_lyrics = read_existing_lyrics(source)
     source_synced = read_existing_synced_lyrics(source)
     source_metadata = read_track_metadata(source)
-    lrc_text = source_synced or (
-        source_lyrics if parse_lrc_timestamps(source_lyrics) else ""
-    )
+    lrc_text = source_synced or (source_lyrics if parse_lrc_timestamps(source_lyrics) else "")
     if not source_lyrics and not source_synced and source_metadata is None:
         return False
 
@@ -475,21 +468,39 @@ def _durations_match(left: float | None, right: float | None) -> bool:
     return abs(left - right) <= 2.5
 
 
-def _metadata_fields(
-    metadata: TrackMetadata | None,
-    *,
-    include_album: bool = True,
-) -> dict[str, str | None]:
+class ExtraMetadataFields(TypedDict, total=False):
+    """Metadata fields that do not overlap with matched title/artist/album arguments."""
+
+    composer: str | None
+    movie_title: str | None
+    metadata_source: str | None
+
+
+class MetadataFields(ExtraMetadataFields, total=False):
+    """Optional metadata fields that can safely be expanded into FileResult."""
+
+    matched_album: str | None
+
+
+def _extra_metadata_fields(metadata: TrackMetadata | None) -> ExtraMetadataFields:
     if metadata is None:
         return {}
-    fields: dict[str, str | None] = {
+    return {
         "composer": metadata.composer or None,
         "movie_title": metadata.movie_title or None,
         "metadata_source": metadata.metadata_source,
     }
-    if include_album:
-        fields["matched_album"] = metadata.album or None
-    return fields
+
+
+def _metadata_fields(metadata: TrackMetadata | None) -> MetadataFields:
+    if metadata is None:
+        return {}
+    return {
+        "composer": metadata.composer or None,
+        "movie_title": metadata.movie_title or None,
+        "metadata_source": metadata.metadata_source,
+        "matched_album": metadata.album or None,
+    }
 
 
 def _update_summary(summary: ProcessingSummary, result: FileResult) -> None:

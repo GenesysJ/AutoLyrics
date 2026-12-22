@@ -83,16 +83,12 @@ class MusicBrainzEnricher:
         release = _best_release(recording.get("release-list") or recording.get("releases"))
         album = _text(release.get("title")) if release else ""
         release_group = release.get("release-group") or release.get("release_group") or {}
-        album_artist = _artist_credit(
-            release.get("artist-credit") or release.get("artist_credit")
-        )
+        album_artist = _artist_credit(release.get("artist-credit") or release.get("artist_credit"))
         release_date = _text(release.get("date")) or _text(
             release_group.get("first-release-date") or release_group.get("first_release_date")
         )
         genre = _text(recording.get("genres") or release.get("genres"))
-        composer = _credit_names(
-            recording.get("relation-list") or recording.get("relations")
-        )
+        composer = _credit_names(recording.get("relation-list") or recording.get("relations"))
         movie_title = _movie_title(release)
         duration_value = recording.get("length")
         try:
@@ -112,9 +108,9 @@ class MusicBrainzEnricher:
             composer=track.composer or composer,
             movie_title=track.movie_title or movie_title,
             musicbrainz_id=track.musicbrainz_id or _text(recording.get("id")),
-            metadata_source="MusicBrainz" if any(
-                [title, artist, album, composer, movie_title]
-            ) else track.metadata_source,
+            metadata_source="MusicBrainz"
+            if any([title, artist, album, composer, movie_title])
+            else track.metadata_source,
         )
         return enriched
 
@@ -144,11 +140,11 @@ class MusicBrainzEnricher:
             return payload
 
         # Second, typo-tolerant pass: MusicBrainz' Lucene index supports fuzzy terms.
-        title_terms = [f'{term}~1' for term in normalize_text(track.title).split() if term]
-        fuzzy_query = " AND ".join(f'recording:{term}' for term in title_terms)
-        artist_terms = [f'{term}~1' for term in normalize_text(track.artist).split() if term]
+        title_terms = [f"{term}~1" for term in normalize_text(track.title).split() if term]
+        fuzzy_query = " AND ".join(f"recording:{term}" for term in title_terms)
+        artist_terms = [f"{term}~1" for term in normalize_text(track.artist).split() if term]
         if artist_terms:
-            fuzzy_query += " AND " + " AND ".join(f'artist:{term}' for term in artist_terms)
+            fuzzy_query += " AND " + " AND ".join(f"artist:{term}" for term in artist_terms)
         if not fuzzy_query:
             return payload
         return self._get(
@@ -177,9 +173,7 @@ class MusicBrainzEnricher:
                     break
                 if attempt == 2:
                     response.raise_for_status()
-                wait_seconds = _retry_after_seconds(
-                    response.headers.get("Retry-After", "1")
-                )
+                wait_seconds = _retry_after_seconds(response.headers.get("Retry-After", "1"))
                 LOGGER.warning(
                     "MusicBrainz returned HTTP %s; retrying in %.1f seconds",
                     response.status_code,
@@ -304,9 +298,7 @@ def _best_release(value: Any) -> dict[str, Any]:
 def _is_soundtrack_release(release: dict[str, Any]) -> bool:
     release_group = release.get("release-group") or release.get("release_group") or {}
     secondary_types = (
-        release_group.get("secondary-type-list")
-        or release_group.get("secondary-types")
-        or []
+        release_group.get("secondary-type-list") or release_group.get("secondary-types") or []
     )
     labels: set[str] = set()
     for item in secondary_types:

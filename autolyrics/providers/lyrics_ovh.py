@@ -46,9 +46,7 @@ class LyricsOvhProvider:
         for title_query in title_variants[:2]:
             try:
                 search_query = " ".join(part for part in (artist_query, title_query) if part)
-                suggestion_response = self.client.get(
-                    f"/suggest/{quote(search_query, safe='')}"
-                )
+                suggestion_response = self.client.get(f"/suggest/{quote(search_query, safe='')}")
                 if suggestion_response.status_code == 404:
                     continue
                 suggestion_response.raise_for_status()

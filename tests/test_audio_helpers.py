@@ -118,6 +118,7 @@ def test_legacy_id3_lyrics_are_normalized_without_changing_content(tmp_path) -> 
 def test_lrc_metadata_directives_are_not_embedded_in_plain_lyrics(tmp_path) -> None:
     from autolyrics.audio import _plain_text_from_lrc
 
-    assert _plain_text_from_lrc(
-        "[ar:Artist]\n[ti:Title]\n[00:01.00]First line\n[00:02.00]Second line"
-    ) == "First line\nSecond line"
+    assert (
+        _plain_text_from_lrc("[ar:Artist]\n[ti:Title]\n[00:01.00]First line\n[00:02.00]Second line")
+        == "First line\nSecond line"
+    )
