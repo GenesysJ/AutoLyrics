@@ -245,8 +245,10 @@ def _validate_same_origin(request: Request) -> None:
             raise HTTPException(status_code=403, detail="Origine de requête non autorisée.")
 
         local_host = (parsed.hostname or "").casefold() in {"localhost", "127.0.0.1", "::1"}
-        if settings.cookie_secure and parsed.scheme != "https" and not (
-            parsed.scheme == "http" and local_host
+        if (
+            settings.cookie_secure
+            and parsed.scheme != "https"
+            and not (parsed.scheme == "http" and local_host)
         ):
             raise HTTPException(status_code=403, detail="Une connexion HTTPS est requise.")
     elif request.headers.get("sec-fetch-site", "").casefold() == "cross-site":

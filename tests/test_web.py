@@ -342,6 +342,7 @@ def test_expired_legacy_single_user_workspaces_are_removed(tmp_path, monkeypatch
 
     assert not (legacy_root / "old-job").exists()
 
+
 def test_docs_are_disabled_on_self_hosted_instance() -> None:
     client = TestClient(web_app.app)
     assert client.get("/docs").status_code == 404
