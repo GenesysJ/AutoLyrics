@@ -303,7 +303,7 @@ class LyricsProcessor:
                     matched_title=candidate.title,
                     matched_artist=candidate.artist,
                     matched_album=candidate.album or metadata.album or None,
-                    **_metadata_fields(metadata),
+                    **_extra_metadata_fields(metadata),
                 ), digest
 
             if candidate.instrumental:
