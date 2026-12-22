@@ -727,14 +727,40 @@ def cleanup_legacy_shared_index() -> None:
             LOGGER.exception("Unable to remove the legacy shared duplicate index")
 
 
+def _cleanup_temporary_uploads(cutoff: datetime) -> None:
+    """Remove stale multipart spool files only from a temp directory inside DATA_DIR."""
+    configured_tmp = Path(os.getenv("TMPDIR", "/tmp")).expanduser()
+    try:
+        data_root = settings.data_dir.resolve()
+        temp_root = configured_tmp.resolve()
+        if data_root not in temp_root.parents:
+            return
+        temp_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(temp_root, 0o700)
+        for item in temp_root.iterdir():
+            try:
+                modified_at = datetime.fromtimestamp(item.lstat().st_mtime, UTC)
+                if modified_at >= cutoff:
+                    continue
+                if item.is_dir() and not item.is_symlink():
+                    shutil.rmtree(item, ignore_errors=True)
+                else:
+                    item.unlink(missing_ok=True)
+            except OSError:
+                LOGGER.exception("Unable to remove stale temporary upload %s", item)
+    except OSError:
+        LOGGER.exception("Unable to inspect the temporary upload directory %s", configured_tmp)
+
+
 def cleanup_expired_data() -> None:
-    """Apply the ten-day expiry to reports, archives, session rows and deduplication paths."""
+    """Apply the ten-day expiry to reports, archives, sessions, temp files and deduplication paths."""
     job_store.prune(
         keep_days=settings.job_retention_days,
         max_jobs_per_user=settings.max_stored_jobs_per_user,
     )
     auth_store.cleanup_expired()
     cutoff = datetime.now(UTC) - timedelta(days=settings.job_retention_days)
+    _cleanup_temporary_uploads(cutoff)
     for user in auth_store.list_users():
         user_root = settings.data_dir / "users" / user.user_id
         index_path = user_root / "duplicates.sqlite3"
