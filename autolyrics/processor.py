@@ -492,15 +492,15 @@ def _extra_metadata_fields(metadata: TrackMetadata | None) -> ExtraMetadataField
     }
 
 
-def _metadata_fields(
-    metadata: TrackMetadata | None,
-    *,
-    include_album: bool = True,
-) -> MetadataFields:
-    fields: MetadataFields = dict(_extra_metadata_fields(metadata))
-    if include_album and metadata is not None:
-        fields["matched_album"] = metadata.album or None
-    return fields
+def _metadata_fields(metadata: TrackMetadata | None) -> MetadataFields:
+    if metadata is None:
+        return {}
+    return {
+        "composer": metadata.composer or None,
+        "movie_title": metadata.movie_title or None,
+        "metadata_source": metadata.metadata_source,
+        "matched_album": metadata.album or None,
+    }
 
 
 def _update_summary(summary: ProcessingSummary, result: FileResult) -> None:
