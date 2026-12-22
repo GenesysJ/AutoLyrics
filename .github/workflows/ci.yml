@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "hardening/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Python ${{ matrix.python-version }} · qualité et tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Installer Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Installer le projet et les outils
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Vérifier le style
+        run: ruff check .
+
+      - name: Vérifier le formatage
+        run: ruff format --check --diff .
+
+      - name: Vérifier les types
+        run: mypy autolyrics
+
+      - name: Exécuter les tests
+        run: pytest --cov=autolyrics --cov-report=term-missing
+
+      - name: Vérifier le JavaScript
+        run: |
+          node --check autolyrics/web/static/app.js
+          node --check autolyrics/web/static/auth.js
+
+      - name: Auditer les dépendances
+        run: |
+          python -m pip install pip-audit
+          pip-audit --skip-editable
+
+  docker:
+    name: Construction de l'image Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Construire l'image
+        run: docker build --tag autolyrics:ci .

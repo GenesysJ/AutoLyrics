@@ -1,82 +1,171 @@
 # AutoLyrics
 
-AutoLyrics est une application web auto-hébergée qui ajoute des paroles aux fichiers audio de ta bibliothèque musicale. Elle recherche les paroles dans plusieurs catalogues, vérifie que le morceau correspond bien, puis enregistre les paroles dans les métadonnées du fichier.
+AutoLyrics est une application web auto-hébergée qui recherche des paroles, les vérifie puis les ajoute aux métadonnées des fichiers audio. Elle est conçue pour tourner dans Docker, notamment sur un NAS.
+
+[![CI](https://github.com/GenesysJ/AutoLyrics/actions/workflows/ci.yml/badge.svg)](https://github.com/GenesysJ/AutoLyrics/actions/workflows/ci.yml)
 
 ## Fonctionnalités
 
-- Import de fichiers audio, de dossiers et d'archives ZIP ou TAR.
-- Recherche de paroles avec [LRCLIB](https://lrclib.net/), [LyricsDB](https://github.com/kollold/lyricsdb) et [Lyrics.ovh](https://github.com/NTag/lyrics.ovh).
-- Complétion des métadonnées manquantes avec [MusicBrainz](https://musicbrainz.org/).
-- Comparaison du titre, de l'artiste, de l'album et de la durée pour limiter les mauvaises correspondances.
-- Enregistrement et vérification des paroles dans les tags audio. En cas d'échec, le fichier original est restauré.
-- Détection des doublons et conservation des fichiers pour lesquels aucune parole n'a été trouvée.
-- Interface disponible en français et en anglais, avec un thème clair ou sombre.
+- Comptes personnels avec mots de passe hachés en **Argon2id**.
+- Plusieurs utilisateurs peuvent utiliser l'application en même temps.
+- Historique et progression conservés après une déconnexion ou un redémarrage.
+- Fichiers et traitements isolés par compte.
+- Recherche de paroles auprès de LRCLIB, LyricsDB et Lyrics.ovh.
+- Complétion des métadonnées avec MusicBrainz.
+- Vérification des correspondances et des tags après chaque écriture.
+- Restauration du fichier en cas d'échec d'écriture.
+- Import de fichiers audio, dossiers et archives ZIP ou TAR.
+- Téléchargement d'un ZIP contenant tous les fichiers envoyés.
+- Suppression automatique des données de traitement après **10 jours**.
+- Interface en français et en anglais, avec thèmes clair et sombre.
 
-## Installation avec Docker
+## Démarrage avec Docker
 
-Il faut avoir [Docker](https://docs.docker.com/get-docker/) et Docker Compose installés.
+Prérequis : Docker et Docker Compose.
 
 ```bash
 git clone https://github.com/GenesysJ/AutoLyrics.git
 cd AutoLyrics
-docker compose up --build
+cp .env.example .env
+docker compose up -d --build
 ```
 
-Ouvre ensuite [http://localhost:8000](http://localhost:8000) dans ton navigateur.
+Ouvre ensuite [http://localhost:8000](http://localhost:8000) depuis la machine qui héberge AutoLyrics. Crée ton compte depuis la page de connexion.
 
-Pour arrêter l'application :
+Pour consulter les logs :
+
+```bash
+docker compose logs -f autolyrics
+```
+
+Pour arrêter le service :
 
 ```bash
 docker compose down
 ```
 
-Les données sont conservées dans le volume Docker `autolyrics-data`. Pour supprimer également ce volume et toutes les données qu'il contient :
+Les données sont stockées dans le volume Docker `autolyrics-data` par défaut. Ne supprime pas ce volume lors d'une simple mise à jour.
 
-```bash
-docker compose down -v
+## Installation sur un NAS
+
+AutoLyrics fonctionne dans un conteneur Docker et peut utiliser un dossier persistant du NAS.
+
+1. Copie `.env.example` vers `.env`.
+2. Crée un dossier persistant, par exemple `/volume1/docker/autolyrics` sur Synology ou `/srv/docker/autolyrics` sur Linux.
+3. Renseigne ce chemin dans `AUTOLYRICS_DATA_PATH`.
+4. Le conteneur fonctionne sans privilèges avec l'UID/GID **10001**. Le dossier doit donc être accessible en lecture et écriture par cet utilisateur. Sur un NAS Linux, tu peux par exemple créer le dossier puis lui attribuer cet UID/GID depuis l'interface d'administration ou le terminal.
+5. Démarre le conteneur avec `docker compose up -d --build`.
+
+Exemple de configuration NAS :
+
+```dotenv
+AUTOLYRICS_BIND_ADDRESS=127.0.0.1
+AUTOLYRICS_PORT=8000
+AUTOLYRICS_DATA_PATH=/volume1/docker/autolyrics
+COOKIE_SECURE=true
+ALLOW_REGISTRATION=true
+JOB_RETENTION_DAYS=10
+MAX_CONCURRENT_JOBS=2
 ```
 
-## Installation sans Docker
+### Accès réseau et HTTPS
 
-Il faut Python 3.12 ou une version plus récente.
+Par défaut, le port est lié à `127.0.0.1` : l'application n'est pas directement exposée sur le réseau. Pour y accéder depuis tes appareils, utilise de préférence le reverse proxy du NAS avec HTTPS et conserve `COOKIE_SECURE=true`.
 
-```bash
-git clone https://github.com/GenesysJ/AutoLyrics.git
-cd AutoLyrics
-python -m venv .venv
+Les cookies de session sont alors transmis uniquement sur HTTPS. Pour un test local sur `localhost`, les navigateurs modernes acceptent généralement les cookies sécurisés. N'utilise `COOKIE_SECURE=false` que dans un réseau local de confiance sans HTTPS : les cookies pourraient alors être interceptés sur le réseau.
+
+Le port de l'application ne doit pas être exposé directement sur Internet. Utilise un reverse proxy HTTPS et les protections réseau de ton NAS.
+
+### Comptes
+
+Chaque personne crée son propre compte depuis la page d'accueil. Les mots de passe sont stockés sous forme de hash Argon2id ; les mots de passe en clair ne sont pas enregistrés.
+
+La création de comptes est activée par défaut. Tu peux la désactiver avec `ALLOW_REGISTRATION=false` après avoir créé les comptes nécessaires. Les comptes existants peuvent toujours se connecter.
+
+Les sessions expirent après **7 jours** par défaut. Cette durée est réglable avec `SESSION_LIFETIME_DAYS`.
+
+### Traitements simultanés
+
+Par défaut, le serveur traite jusqu'à **2 tâches en parallèle**, accepte jusqu'à **2 tâches actives par compte**, et reçoit au maximum **2 uploads simultanés** (un par compte). La file d'attente globale est limitée à 4 tâches. Le stockage est limité par défaut à **20 Gio par compte** et **100 Gio au total**, en réservant aussi la place nécessaire à l'archive ZIP finale. Ces quotas sont ajustables avec `MAX_USER_STORAGE_BYTES` et `MAX_TOTAL_STORAGE_BYTES`. Ces valeurs sont configurables dans `.env` :
+
+- `MAX_CONCURRENT_JOBS` : nombre de tâches exécutées en même temps.
+- `MAX_ACTIVE_JOBS_PER_USER` : nombre de tâches en cours ou en attente par compte.
+- `MAX_PENDING_JOBS` : limite globale des tâches en cours ou en attente.
+- `MAX_CONCURRENT_UPLOADS` : nombre d'envois de fichiers acceptés simultanément sur le serveur.
+- `MAX_CONCURRENT_UPLOADS_PER_USER` : nombre d'envois simultanés autorisés pour un compte.
+- `MAX_USER_STORAGE_BYTES` : espace maximum réservé à un compte, ZIP final compris.
+- `MAX_TOTAL_STORAGE_BYTES` : espace maximum réservé à tous les comptes sur le NAS.
+
+Les valeurs par défaut conviennent à un petit NAS. Augmente-les uniquement si la mémoire et le processeur du NAS le permettent.
+
+## Conservation des données
+
+Les données de traitement sont temporaires. AutoLyrics supprime automatiquement, au plus tard après **10 jours** :
+
+- les fichiers audio envoyés et extraits ;
+- les archives ZIP prêtes à télécharger ;
+- les rapports et détails de progression des traitements ;
+- les références de fichiers utilisées pour détecter les doublons.
+
+Le nettoyage est exécuté au démarrage puis toutes les cinq minutes. La durée est limitée à 10 jours maximum par la configuration. Les comptes utilisateurs sont conservés : seule la base des traitements et les données associées expirent.
+
+Le ZIP porte un nom propre au compte et à la date de création, par exemple :
+
+```text
+alice_20261222_153045_a1b2c3d4.zip
 ```
 
-Active ensuite l'environnement virtuel :
+L'identifiant court évite les collisions lorsque plusieurs archives sont créées au même moment.
+
+### Sauvegarde et mise à jour
+
+Pour sauvegarder proprement les bases SQLite et les fichiers, arrête d'abord le conteneur :
 
 ```bash
-# Linux / macOS
-source .venv/bin/activate
-
-# Windows PowerShell
-.venv\\Scripts\\Activate.ps1
+docker compose down
 ```
 
-Installe et lance AutoLyrics :
+Sauvegarde ensuite le dossier défini par `AUTOLYRICS_DATA_PATH`, puis redémarre avec :
 
 ```bash
-python -m pip install -e .
-python -m autolyrics
+docker compose up -d --build
 ```
 
-Ouvre [http://localhost:8000](http://localhost:8000).
+La base des comptes, la base des traitements et les fichiers se trouvent dans ce dossier. Ne lance pas plusieurs instances AutoLyrics sur le même espace de données.
 
 ## Formats pris en charge
 
-AutoLyrics reconnaît notamment les formats MP3, WAV, AIFF, FLAC, M4A, MP4, OGG, Opus, WMA, ASF, APE, MPC, WavPack, OptimFROG, Speex et True Audio. L'écriture des paroles dépend des possibilités de métadonnées de chaque format.
+AutoLyrics reconnaît notamment MP3, WAV, AIFF, FLAC, M4A, MP4, OGG, Opus, WMA, ASF, APE, MPC, WavPack, OptimFROG, Speex et True Audio. La possibilité d'enregistrer des paroles synchronisées dépend du format et de ses métadonnées.
 
-Les archives ZIP et TAR sont prises en charge, y compris les variantes compressées `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz` et `.txz`. Les archives RAR et 7z ne sont pas extraites.
+Les archives ZIP et TAR sont prises en charge, y compris `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz` et `.txz`. Les archives RAR et 7z ne sont pas extraites.
 
-## Confidentialité
+## Sécurité et confidentialité
 
-Les fichiers audio sont traités par l'instance AutoLyrics que tu héberges. Pour rechercher les paroles et les métadonnées, seuls les renseignements sur le morceau (titre, artiste, album, durée et ISRC lorsqu'il est disponible) sont envoyés aux services concernés ; le contenu audio n'est pas transmis à ces catalogues.
+- Les requêtes SQL utilisent des paramètres liés, pas de concaténation de saisies utilisateur.
+- Chaque compte n'accède qu'à ses propres traitements, résultats et fichiers.
+- Les sessions utilisent des jetons aléatoires dont seule l'empreinte est conservée en base.
+- Les actions qui modifient les données sont protégées contre les requêtes CSRF.
+- Les connexions sont limitées en fréquence pour réduire les tentatives de mot de passe.
+- Les imports et archives sont soumis à des limites de taille et à des contrôles de chemins.
+- Les fichiers audio ne sont pas envoyés aux catalogues externes. Seules les métadonnées nécessaires à la recherche (titre, artiste, album, durée et ISRC si disponible) leur sont transmises.
 
-L'application ne possède pas de système de connexion. Par défaut, Docker la rend accessible uniquement depuis la machine locale. Ne l'expose pas directement sur Internet sans ajouter une protection adaptée.
+## Développement
 
-## Licence
+Python 3.12 ou une version plus récente est nécessaire.
 
-La licence déclarée dans le projet est **GPL-3.0-or-later** (voir `pyproject.toml`).
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+
+ruff check .
+ruff format --check .
+mypy autolyrics
+pytest --cov=autolyrics --cov-report=term-missing
+node --check autolyrics/web/static/app.js
+node --check autolyrics/web/static/auth.js
+```
+
+Sous Windows PowerShell, active l'environnement avec `.venv\\Scripts\\Activate.ps1`.
+
+La CI exécute les contrôles de qualité et les tests sous Python 3.12 et 3.13, puis construit l'image Docker.
