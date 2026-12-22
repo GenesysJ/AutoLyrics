@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 import autolyrics.web.app as web_app
 from autolyrics.auth import AuthStore
 from autolyrics.job_store import JobStore
-from autolyrics.web.app import UploadBodyLimitMiddleware
+from autolyrics.web.app import UploadBodyLimitMiddleware, UploadGate
 
 
 def _configure_test_storage(tmp_path, monkeypatch) -> None:
@@ -196,6 +196,18 @@ def test_registration_can_be_disabled_and_cross_origin_is_rejected(tmp_path, mon
     assert cross_origin.status_code == 403
 
 
+
+def test_upload_gate_limits_concurrent_uploads_per_user_and_globally() -> None:
+    gate = UploadGate()
+    assert gate.acquire("alice", max_total=2, max_per_user=1) is None
+    assert gate.acquire("alice", max_total=2, max_per_user=1) == "user"
+    assert gate.acquire("bob", max_total=2, max_per_user=1) is None
+    assert gate.acquire("charlie", max_total=2, max_per_user=1) == "global"
+
+    gate.release("alice")
+    assert gate.acquire("alice", max_total=2, max_per_user=1) is None
+    gate.release("bob")
+    gate.release("alice")
 def test_anonymous_upload_is_rejected_before_multipart_parsing() -> None:
     client = TestClient(web_app.app)
 

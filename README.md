@@ -86,11 +86,13 @@ Les sessions expirent après **7 jours** par défaut. Cette durée est réglable
 
 ### Traitements simultanés
 
-Par défaut, le serveur traite jusqu'à **2 tâches en parallèle** et accepte jusqu'à **2 tâches actives par compte**. Les tâches en attente sont limitées à 20. Ces valeurs sont configurables dans `.env` :
+Par défaut, le serveur traite jusqu'à **2 tâches en parallèle**, accepte jusqu'à **2 tâches actives par compte**, et reçoit au maximum **2 uploads simultanés** (un par compte). La file d'attente globale est limitée à 4 tâches. Ces valeurs sont configurables dans `.env` :
 
 - `MAX_CONCURRENT_JOBS` : nombre de tâches exécutées en même temps.
 - `MAX_ACTIVE_JOBS_PER_USER` : nombre de tâches en cours ou en attente par compte.
 - `MAX_PENDING_JOBS` : limite globale des tâches en cours ou en attente.
+- `MAX_CONCURRENT_UPLOADS` : nombre d'envois de fichiers acceptés simultanément sur le serveur.
+- `MAX_CONCURRENT_UPLOADS_PER_USER` : nombre d'envois simultanés autorisés pour un compte.
 
 Les valeurs par défaut conviennent à un petit NAS. Augmente-les uniquement si la mémoire et le processeur du NAS le permettent.
 

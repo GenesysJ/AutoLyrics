@@ -67,6 +67,37 @@ class RequestBodyTooLarge(Exception):
     """Raised when an incoming upload exceeds the configured request-body limit."""
 
 
+class UploadGate:
+    """Bound concurrent multipart parsing and staging before request bodies are read."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._total = 0
+        self._per_user: dict[str, int] = {}
+
+    def acquire(self, user_id: str, *, max_total: int, max_per_user: int) -> str | None:
+        with self._lock:
+            user_count = self._per_user.get(user_id, 0)
+            if user_count >= max_per_user:
+                return "user"
+            if self._total >= max_total:
+                return "global"
+            self._per_user[user_id] = user_count + 1
+            self._total += 1
+            return None
+
+    def release(self, user_id: str) -> None:
+        with self._lock:
+            user_count = self._per_user.get(user_id, 0)
+            if user_count <= 0:
+                return
+            if user_count == 1:
+                del self._per_user[user_id]
+            else:
+                self._per_user[user_id] = user_count - 1
+            self._total = max(0, self._total - 1)
+
+
 class UploadBodyLimitMiddleware:
     """Enforce an actual streaming body limit, including chunked requests."""
 
@@ -143,6 +174,7 @@ os.chmod(settings.data_dir, 0o700)
 auth_store = AuthStore(settings.data_dir / "accounts.sqlite3")
 job_store = JobStore(settings.data_dir / "jobs.sqlite3")
 _auth_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="autolyrics-auth")
+upload_gate = UploadGate()
 executor = ThreadPoolExecutor(
     max_workers=settings.max_concurrent_jobs,
     thread_name_prefix="autolyrics",
@@ -268,6 +300,7 @@ async def security_headers(
 ) -> Response:
     # FastAPI resolves multipart bodies before endpoint dependencies. Authenticate and
     # validate CSRF here so anonymous clients cannot force large files to be spooled.
+    upload_user_id: str | None = None
     if request.url.path == "/api/jobs" and request.method == "POST":
         session_token = request.cookies.get(SESSION_COOKIE_NAME)
         session = auth_store.get_session(session_token) if session_token else None
@@ -290,8 +323,56 @@ async def security_headers(
                 request.url.path,
             )
 
-    response = await call_next(request)
-    return _add_security_headers(response, request.url.path)
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                declared_size = int(content_length)
+            except ValueError:
+                return _add_security_headers(
+                    JSONResponse(status_code=400, content={"detail": "Content-Length invalide."}),
+                    request.url.path,
+                )
+            maximum_size = settings.max_upload_bytes + 16 * 1024 * 1024
+            if declared_size > maximum_size:
+                return _add_security_headers(
+                    JSONResponse(
+                        status_code=413,
+                        content={"detail": "La taille de la requête dépasse la limite autorisée."},
+                    ),
+                    request.url.path,
+                )
+
+        upload_user_id = session.user.user_id
+        gate_error = upload_gate.acquire(
+            upload_user_id,
+            max_total=settings.max_concurrent_uploads,
+            max_per_user=settings.max_concurrent_uploads_per_user,
+        )
+        if gate_error == "user":
+            return _add_security_headers(
+                JSONResponse(
+                    status_code=429,
+                    content={"detail": "Un envoi est déjà en cours pour ce compte."},
+                    headers={"Retry-After": "30"},
+                ),
+                request.url.path,
+            )
+        if gate_error == "global":
+            return _add_security_headers(
+                JSONResponse(
+                    status_code=503,
+                    content={"detail": "Le serveur reçoit déjà le nombre maximal d'envois."},
+                    headers={"Retry-After": "30"},
+                ),
+                request.url.path,
+            )
+
+    try:
+        response = await call_next(request)
+        return _add_security_headers(response, request.url.path)
+    finally:
+        if upload_user_id is not None:
+            upload_gate.release(upload_user_id)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)

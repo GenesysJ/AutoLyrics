@@ -54,7 +54,9 @@ class Settings:
     cookie_secure: bool = True
     max_concurrent_jobs: int = 2
     max_active_jobs_per_user: int = 2
-    max_pending_jobs: int = 20
+    max_pending_jobs: int = 4
+    max_concurrent_uploads: int = 2
+    max_concurrent_uploads_per_user: int = 1
 
     def __post_init__(self) -> None:
         """Reject unsafe or nonsensical resource, network and retention settings."""
@@ -68,6 +70,8 @@ class Settings:
             "max_concurrent_jobs": self.max_concurrent_jobs,
             "max_active_jobs_per_user": self.max_active_jobs_per_user,
             "max_pending_jobs": self.max_pending_jobs,
+            "max_concurrent_uploads": self.max_concurrent_uploads,
+            "max_concurrent_uploads_per_user": self.max_concurrent_uploads_per_user,
         }
         for name, value in positive_limits.items():
             if value <= 0:
@@ -78,6 +82,12 @@ class Settings:
             raise ValueError("session_lifetime_days must not exceed 30 days.")
         if self.max_concurrent_jobs > 8:
             raise ValueError("max_concurrent_jobs must not exceed 8.")
+        if self.max_concurrent_uploads > 8:
+            raise ValueError("max_concurrent_uploads must not exceed 8.")
+        if self.max_concurrent_uploads_per_user > self.max_concurrent_uploads:
+            raise ValueError(
+                "max_concurrent_uploads_per_user must not exceed max_concurrent_uploads."
+            )
         if self.max_active_jobs_per_user > 5:
             raise ValueError("max_active_jobs_per_user must not exceed 5.")
         if self.max_upload_files > 1000:
@@ -122,7 +132,9 @@ class Settings:
             cookie_secure=_get_bool("COOKIE_SECURE", True),
             max_concurrent_jobs=_get_int("MAX_CONCURRENT_JOBS", 2),
             max_active_jobs_per_user=_get_int("MAX_ACTIVE_JOBS_PER_USER", 2),
-            max_pending_jobs=_get_int("MAX_PENDING_JOBS", 20),
+            max_pending_jobs=_get_int("MAX_PENDING_JOBS", 4),
+            max_concurrent_uploads=_get_int("MAX_CONCURRENT_UPLOADS", 2),
+            max_concurrent_uploads_per_user=_get_int("MAX_CONCURRENT_UPLOADS_PER_USER", 1),
         )
 
 
