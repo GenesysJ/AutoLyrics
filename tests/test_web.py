@@ -256,7 +256,6 @@ def test_streaming_upload_limit_rejects_body_without_content_length() -> None:
     assert headers["x-content-type-options"] == "nosniff"
 
 
-
 def test_cleanup_removes_old_temporary_uploads_but_keeps_recent_files(
     tmp_path, monkeypatch
 ) -> None:
@@ -276,6 +275,7 @@ def test_cleanup_removes_old_temporary_uploads_but_keeps_recent_files(
 
     assert not expired.exists()
     assert recent.is_file()
+
 
 def test_docs_are_disabled_on_self_hosted_instance() -> None:
     client = TestClient(web_app.app)
