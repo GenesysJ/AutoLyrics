@@ -13,9 +13,10 @@ import tarfile
 import threading
 import uuid
 import zipfile
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -34,7 +35,6 @@ from fastapi import (
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from starlette.types import RequestResponseEndpoint
 
 from autolyrics.archives import (
     UnsafeArchiveError,
@@ -195,7 +195,7 @@ def require_user(request: Request) -> User:
 @app.middleware("http")
 async def security_headers(
     request: Request,
-    call_next: RequestResponseEndpoint,
+    call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
     if request.url.path == "/api/jobs" and request.method == "POST":
         content_length = request.headers.get("content-length")

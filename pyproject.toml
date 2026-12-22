@@ -58,3 +58,8 @@ strict = true
 warn_unused_ignores = true
 no_implicit_reexport = true
 
+
+# Mutagen's tag containers expose several dynamic methods without type stubs.
+[[tool.mypy.overrides]]
+module = "autolyrics.audio"
+disable_error_code = ["no-untyped-call"]

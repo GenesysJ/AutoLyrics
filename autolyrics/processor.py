@@ -8,6 +8,7 @@ import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict
 
 from autolyrics.audio import (
     backup_file,
@@ -77,6 +78,7 @@ class LyricsProcessor:
         batch_identities: dict[str, tuple[Path, float | None]] = {}
 
         for index, path in enumerate(audio_files, start=1):
+            result: FileResult | None = None
             try:
                 digest = hash_file(path)
                 original_metadata = read_track_metadata(path)
@@ -88,9 +90,6 @@ class LyricsProcessor:
                 )
                 digest = None
                 original_metadata = None
-            else:
-                result = None
-
             if result is None and options.skip_duplicates and digest:
                 previous_path = batch_hashes.get(digest)
                 duplicate_kind = "sha256" if previous_path else None
@@ -469,14 +468,23 @@ def _durations_match(left: float | None, right: float | None) -> bool:
     return abs(left - right) <= 2.5
 
 
+class MetadataFields(TypedDict, total=False):
+    """Optional metadata fields that can safely be expanded into FileResult."""
+
+    composer: str | None
+    movie_title: str | None
+    metadata_source: str | None
+    matched_album: str | None
+
+
 def _metadata_fields(
     metadata: TrackMetadata | None,
     *,
     include_album: bool = True,
-) -> dict[str, str | None]:
+) -> MetadataFields:
     if metadata is None:
         return {}
-    fields: dict[str, str | None] = {
+    fields: MetadataFields = {
         "composer": metadata.composer or None,
         "movie_title": metadata.movie_title or None,
         "metadata_source": metadata.metadata_source,

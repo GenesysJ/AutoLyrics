@@ -169,7 +169,7 @@ class JobStore:
             return payload
 
     def prune(self, *, keep_days: int = 10, max_jobs_per_user: int = 100) -> int:
-        """Remove expired terminal jobs and cap each user's retained history."""
+        """Remove expired jobs and cap each user's retained history."""
         if not 1 <= keep_days <= 10 or max_jobs_per_user <= 0:
             raise ValueError("Retention must be 1-10 days and the per-user job limit positive.")
 
@@ -195,8 +195,9 @@ class JobStore:
                     remove_ids.update(job.job_id for job in user_jobs[:excess])
 
             for job_id in remove_ids:
-                job = self._jobs.pop(job_id, None)
+                job = self._jobs.get(job_id)
                 if job is not None:
+                    del self._jobs[job_id]
                     removed.append(job)
                     connection.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
 

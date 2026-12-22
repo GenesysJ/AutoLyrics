@@ -178,7 +178,7 @@ class AuthStore:
                 "UPDATE rate_limits SET attempts = attempts + 1 WHERE rate_key = ?",
                 (key,),
             )
-            return maximum - row["attempts"] - 1
+            return maximum - int(row["attempts"]) - 1
 
     def clear_rate_limit(self, key: str) -> None:
         with self._connection() as connection:
