@@ -5,6 +5,8 @@ import zipfile
 from dataclasses import replace
 from io import BytesIO
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
