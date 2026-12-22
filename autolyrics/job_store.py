@@ -1,16 +1,19 @@
-"""SQLite-backed job registry for durable history across container restarts."""
+"""SQLite-backed, user-scoped job registry with ten-day retention."""
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import threading
+from collections import defaultdict
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, ClassVar
 
 from autolyrics.models import FileResult
 
@@ -21,6 +24,8 @@ class Job:
 
     job_id: str
     workspace: Path
+    user_id: str = "legacy"
+    output_filename: str | None = None
     status: str = "queued"
     phase: str = "Waiting to start"
     total: int = 0
@@ -36,14 +41,14 @@ class Job:
 
 
 class JobStore:
-    """A thread-safe SQLite registry that survives process and container restarts."""
+    """Thread-safe SQLite registry with explicit per-user access checks."""
 
-    _ACTIVE_STATUSES = {"queued", "running", "packaging"}
-    _TERMINAL_STATUSES = {"completed", "failed"}
+    _ACTIVE_STATUSES: ClassVar[frozenset[str]] = frozenset({"queued", "running", "packaging"})
+    _TERMINAL_STATUSES: ClassVar[frozenset[str]] = frozenset({"completed", "failed"})
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = database_path
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._lock = threading.RLock()
         self._initialize()
         self._load_jobs()
@@ -55,9 +60,28 @@ class JobStore:
             for position, result in enumerate(job.results):
                 self._save_result(connection, job.job_id, position, result)
 
-    def get(self, job_id: str) -> Job | None:
+    def get(self, job_id: str, user_id: str | None = None) -> Job | None:
+        """Return a job only when it belongs to the requested account."""
         with self._lock:
-            return self._jobs.get(job_id)
+            job = self._jobs.get(job_id)
+            if job is None or (user_id is not None and job.user_id != user_id):
+                return None
+            return job
+
+    def list_for_user(self, user_id: str, *, limit: int = 50) -> list[Job]:
+        with self._lock:
+            jobs = [job for job in self._jobs.values() if job.user_id == user_id]
+            jobs.sort(key=lambda item: _parse_datetime(item.created_at), reverse=True)
+            return jobs[:limit]
+
+    def count_active(self, user_id: str | None = None) -> int:
+        with self._lock:
+            return sum(
+                1
+                for job in self._jobs.values()
+                if job.status in self._ACTIVE_STATUSES
+                and (user_id is None or job.user_id == user_id)
+            )
 
     def update(self, job_id: str, **changes: Any) -> None:
         with self._lock, self._connection() as connection:
@@ -65,6 +89,8 @@ class JobStore:
             if job is None:
                 return
             for key, value in changes.items():
+                if key in {"job_id", "user_id", "workspace", "created_at"}:
+                    raise AttributeError(f"Job field cannot be changed: {key}")
                 if not hasattr(job, key):
                     raise AttributeError(f"Unknown job field: {key}")
                 setattr(job, key, value)
@@ -73,7 +99,7 @@ class JobStore:
     def append_result(self, job_id: str, result: FileResult) -> None:
         with self._lock, self._connection() as connection:
             job = self._jobs.get(job_id)
-            if job is None:
+            if job is None or job.status not in self._ACTIVE_STATUSES:
                 return
             position = len(job.results)
             self._save_result(connection, job_id, position, result)
@@ -91,35 +117,46 @@ class JobStore:
                 job.errors += 1
             self._save(connection, job)
 
-    def as_dict(self, job: Job) -> dict[str, Any]:
+    def as_dict(self, job: Job, *, include_results: bool = True) -> dict[str, Any]:
         with self._lock:
             payload = asdict(job)
             payload.pop("workspace", None)
-            payload["results"] = [asdict(result) for result in job.results]
-            payload["progress"] = round((job.processed / job.total) * 100) if job.total else 0
+            if include_results:
+                payload["results"] = [asdict(result) for result in job.results]
+            else:
+                payload.pop("results", None)
+            payload["progress"] = (
+                round((job.processed / job.total) * 100) if job.total else 0
+            )
             return payload
 
-    def prune(self, *, keep_days: int = 30, max_jobs: int = 100) -> int:
-        """Remove expired/old completed jobs and their files; never remove active jobs."""
-        if keep_days <= 0 or max_jobs <= 0:
-            raise ValueError("Job retention limits must be greater than zero.")
+    def prune(self, *, keep_days: int = 10, max_jobs_per_user: int = 100) -> int:
+        """Remove expired terminal jobs and cap each user's retained history."""
+        if not 1 <= keep_days <= 10 or max_jobs_per_user <= 0:
+            raise ValueError("Retention must be 1-10 days and the per-user job limit positive.")
 
         cutoff = datetime.now(UTC) - timedelta(days=keep_days)
         removed: list[Job] = []
         with self._lock, self._connection() as connection:
-            terminal = [job for job in self._jobs.values() if job.status in self._TERMINAL_STATUSES]
+            terminal = [
+                job for job in self._jobs.values()
+                if job.status in self._TERMINAL_STATUSES
+            ]
             terminal.sort(key=lambda item: _parse_datetime(item.created_at))
-
             remove_ids = {
-                job.job_id for job in terminal if _parse_datetime(job.created_at) < cutoff
+                job.job_id for job in terminal
+                if _parse_datetime(job.created_at) < cutoff
             }
-            remaining_count = len(self._jobs) - len(remove_ids)
+
+            by_user: dict[str, list[Job]] = defaultdict(list)
             for job in terminal:
-                if remaining_count <= max_jobs:
-                    break
                 if job.job_id not in remove_ids:
-                    remove_ids.add(job.job_id)
-                    remaining_count -= 1
+                    by_user[job.user_id].append(job)
+
+            for user_jobs in by_user.values():
+                excess = len(user_jobs) - max_jobs_per_user
+                if excess > 0:
+                    remove_ids.update(job.job_id for job in user_jobs[:excess])
 
             for job_id in remove_ids:
                 job = self._jobs.pop(job_id, None)
@@ -139,6 +176,10 @@ class JobStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=NORMAL")
             connection.execute("PRAGMA foreign_keys=ON")
+            try:
+                os.chmod(self.database_path, 0o600)
+            except OSError:
+                pass
             yield connection
             connection.commit()
         except Exception:
@@ -153,6 +194,8 @@ class JobStore:
                 """CREATE TABLE IF NOT EXISTS jobs (
                     job_id TEXT PRIMARY KEY,
                     workspace TEXT NOT NULL,
+                    user_id TEXT NOT NULL DEFAULT 'legacy',
+                    output_filename TEXT,
                     status TEXT NOT NULL,
                     phase TEXT NOT NULL,
                     total INTEGER NOT NULL,
@@ -167,11 +210,17 @@ class JobStore:
                     created_at TEXT NOT NULL
                 )"""
             )
-            columns = {row["name"] for row in connection.execute("PRAGMA table_info(jobs)")}
-            if "results_json" not in columns:
-                connection.execute(
-                    "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT '[]'"
-                )
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(jobs)")
+            }
+            migrations = {
+                "user_id": "ALTER TABLE jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'legacy'",
+                "output_filename": "ALTER TABLE jobs ADD COLUMN output_filename TEXT",
+                "results_json": "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT '[]'",
+            }
+            for column, statement in migrations.items():
+                if column not in columns:
+                    connection.execute(statement)
             connection.execute(
                 """CREATE TABLE IF NOT EXISTS job_results (
                     job_id TEXT NOT NULL,
@@ -181,7 +230,15 @@ class JobStore:
                     FOREIGN KEY(job_id) REFERENCES jobs(job_id) ON DELETE CASCADE
                 )"""
             )
-            connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at)")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs(user_id, created_at)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)"
+            )
         self._jobs: dict[str, Job] = {}
 
     def _load_jobs(self) -> None:
@@ -201,7 +258,6 @@ class JobStore:
             for row in rows:
                 try:
                     results = results_by_job.get(row["job_id"], [])
-                    # Migrate reports written by the previous JSON-column implementation.
                     if not results and row["results_json"] and row["results_json"] != "[]":
                         legacy = json.loads(row["results_json"])
                         results = [FileResult(**item) for item in legacy]
@@ -211,6 +267,8 @@ class JobStore:
                     job = Job(
                         job_id=row["job_id"],
                         workspace=Path(row["workspace"]),
+                        user_id=row["user_id"],
+                        output_filename=row["output_filename"],
                         status=row["status"],
                         phase=row["phase"],
                         total=row["total"],
@@ -233,8 +291,8 @@ class JobStore:
                     job.phase = "Interrupted"
                     job.error_message = (
                         "Ce traitement a été interrompu par un redémarrage du serveur. "
-                        "Les fichiers d'origine restent dans le dossier du travail ; "
-                        "renvoie-les pour relancer le traitement."
+                        "Les fichiers conservés dans le délai de rétention peuvent être "
+                        "renvoyés pour relancer le traitement."
                     )
                     self._save(connection, job)
                 self._jobs[job.job_id] = job
@@ -243,11 +301,14 @@ class JobStore:
     def _save(connection: sqlite3.Connection, job: Job) -> None:
         connection.execute(
             """INSERT INTO jobs (
-                job_id, workspace, status, phase, total, processed, added, skipped,
-                not_found, duplicates, errors, results_json, error_message, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
+                job_id, workspace, user_id, output_filename, status, phase, total,
+                processed, added, skipped, not_found, duplicates, errors,
+                results_json, error_message, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
             ON CONFLICT(job_id) DO UPDATE SET
                 workspace=excluded.workspace,
+                user_id=excluded.user_id,
+                output_filename=excluded.output_filename,
                 status=excluded.status,
                 phase=excluded.phase,
                 total=excluded.total,
@@ -262,6 +323,8 @@ class JobStore:
             (
                 job.job_id,
                 str(job.workspace),
+                job.user_id,
+                job.output_filename,
                 job.status,
                 job.phase,
                 job.total,
