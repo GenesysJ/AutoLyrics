@@ -100,16 +100,30 @@ function displayAuthError(message) {
   authError.hidden = !message;
 }
 
+function clearPrivateView() {
+  activeJobId = null;
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+  jobPanel.hidden = true;
+  recentJobsList.replaceChildren();
+}
+
 function showLogin() {
+  clearPrivateView();
+  currentAccount = null;
   document.body.classList.remove("authenticated");
+  document.body.classList.add("unauthenticated");
   authPanel.hidden = false;
   accountBar.hidden = true;
   recentJobs.hidden = true;
+  displayAuthError("");
   applyAuthCopy();
 }
 
 function showAccount(user) {
+  if (currentAccount?.id !== user.id) clearPrivateView();
   currentAccount = user;
+  document.body.classList.remove("unauthenticated");
   document.body.classList.add("authenticated");
   authPanel.hidden = true;
   accountBar.hidden = false;
