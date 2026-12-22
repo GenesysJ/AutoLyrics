@@ -12,12 +12,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-\${{ github.workflow }}-\${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   quality:
-    name: Python \${{ matrix.python-version }} · qualité et tests
+    name: Python ${{ matrix.python-version }} · qualité et tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -32,7 +32,7 @@ jobs:
       - name: Installer Python
         uses: actions/setup-python@v5
         with:
-          python-version: \${{ matrix.python-version }}
+          python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Installer le projet et les outils
