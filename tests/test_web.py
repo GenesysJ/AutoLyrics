@@ -254,6 +254,7 @@ def test_streaming_upload_limit_rejects_body_without_content_length() -> None:
     assert headers["cache-control"] == "no-store"
     assert headers["x-content-type-options"] == "nosniff"
 
+
 def test_docs_are_disabled_on_self_hosted_instance() -> None:
     client = TestClient(web_app.app)
     assert client.get("/docs").status_code == 404
