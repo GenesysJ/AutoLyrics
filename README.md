@@ -86,13 +86,15 @@ Les sessions expirent après **7 jours** par défaut. Cette durée est réglable
 
 ### Traitements simultanés
 
-Par défaut, le serveur traite jusqu'à **2 tâches en parallèle**, accepte jusqu'à **2 tâches actives par compte**, et reçoit au maximum **2 uploads simultanés** (un par compte). La file d'attente globale est limitée à 4 tâches. Ces valeurs sont configurables dans `.env` :
+Par défaut, le serveur traite jusqu'à **2 tâches en parallèle**, accepte jusqu'à **2 tâches actives par compte**, et reçoit au maximum **2 uploads simultanés** (un par compte). La file d'attente globale est limitée à 4 tâches. Le stockage est limité par défaut à **20 Gio par compte** et **100 Gio au total**, en réservant aussi la place nécessaire à l'archive ZIP finale. Ces quotas sont ajustables avec `MAX_USER_STORAGE_BYTES` et `MAX_TOTAL_STORAGE_BYTES`. Ces valeurs sont configurables dans `.env` :
 
 - `MAX_CONCURRENT_JOBS` : nombre de tâches exécutées en même temps.
 - `MAX_ACTIVE_JOBS_PER_USER` : nombre de tâches en cours ou en attente par compte.
 - `MAX_PENDING_JOBS` : limite globale des tâches en cours ou en attente.
 - `MAX_CONCURRENT_UPLOADS` : nombre d'envois de fichiers acceptés simultanément sur le serveur.
 - `MAX_CONCURRENT_UPLOADS_PER_USER` : nombre d'envois simultanés autorisés pour un compte.
+- `MAX_USER_STORAGE_BYTES` : espace maximum réservé à un compte, ZIP final compris.
+- `MAX_TOTAL_STORAGE_BYTES` : espace maximum réservé à tous les comptes sur le NAS.
 
 Les valeurs par défaut conviennent à un petit NAS. Augmente-les uniquement si la mémoire et le processeur du NAS le permettent.
 

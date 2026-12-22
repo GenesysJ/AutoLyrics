@@ -67,6 +67,10 @@ class RequestBodyTooLarge(Exception):
     """Raised when an incoming upload exceeds the configured request-body limit."""
 
 
+class StorageQuotaExceededError(ValueError):
+    """Raised when an upload plus its output archive would exceed a storage quota."""
+
+
 class UploadGate:
     """Bound concurrent multipart parsing and staging before request bodies are read."""
 
@@ -550,6 +554,40 @@ def _sum_upload_sizes(files: list[UploadFile]) -> int:
     return total
 
 
+def _directory_size(directory: Path) -> int:
+    """Return the size of regular files without following symbolic links."""
+    total = 0
+    if not directory.exists():
+        return total
+    for path in directory.rglob("*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        except OSError:
+            LOGGER.exception("Unable to inspect storage entry %s", path)
+            raise
+    return total
+
+
+def _check_storage_capacity(user_data_dir: Path, users_root: Path, input_dir: Path) -> None:
+    """Reserve enough room for both staged input and the final ZIP archive."""
+    user_bytes = _directory_size(user_data_dir)
+    total_bytes = _directory_size(users_root)
+    input_bytes = _directory_size(input_dir)
+    # Deflate output can be slightly larger than incompressible input. Reserve a
+    # small margin so a job does not fill the volume while its result ZIP is written.
+    archive_reserve = input_bytes + max(16 * 1024**2, input_bytes // 100)
+    if user_bytes + archive_reserve > settings.max_user_storage_bytes:
+        raise StorageQuotaExceededError(
+            "Le stockage de ce compte est plein. Supprime les anciens traitements "
+            "ou attends leur expiration après 10 jours."
+        )
+    if total_bytes + archive_reserve > settings.max_total_storage_bytes:
+        raise StorageQuotaExceededError(
+            "Le stockage AutoLyrics du NAS est plein. Réessaie après la purge des anciens traitements."
+        )
+
+
 def _stage_uploads(files: list[UploadFile], input_dir: Path) -> None:
     """Extract uploaded files away from the ASGI event loop."""
     extracted_count = 0
@@ -654,6 +692,15 @@ async def create_job(
         os.chmod(workspace, 0o700)
         os.chmod(input_dir, 0o700)
         await asyncio.to_thread(_stage_uploads, files, input_dir)
+        await asyncio.to_thread(
+            _check_storage_capacity,
+            user_data_dir,
+            users_root,
+            input_dir,
+        )
+    except StorageQuotaExceededError as exc:
+        await asyncio.to_thread(shutil.rmtree, workspace, ignore_errors=True)
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     except (UnsafeArchiveError, OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as exc:
         await asyncio.to_thread(shutil.rmtree, workspace, ignore_errors=True)
         job_store.release_slot(user.user_id)

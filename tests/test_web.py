@@ -272,6 +272,26 @@ def test_streaming_upload_limit_rejects_body_without_content_length() -> None:
     assert headers["x-content-type-options"] == "nosniff"
 
 
+def test_storage_quota_reserves_space_for_the_result_archive(tmp_path) -> None:
+    user_root = tmp_path / "users" / "user-1"
+    input_dir = user_root / "jobs" / "job-1" / "input"
+    input_dir.mkdir(parents=True)
+    (input_dir / "track.mp3").write_bytes(b"x" * 100)
+
+    monkeypatch = None
+    original_settings = web_app.settings
+    try:
+        web_app.settings = replace(
+            original_settings,
+            max_user_storage_bytes=250,
+            max_total_storage_bytes=500,
+        )
+        with pytest.raises(web_app.StorageQuotaExceededError, match="stockage de ce compte"):
+            web_app._check_storage_capacity(user_root, tmp_path / "users", input_dir)
+    finally:
+        web_app.settings = original_settings
+
+
 def test_cleanup_removes_old_temporary_uploads_but_keeps_recent_files(
     tmp_path, monkeypatch
 ) -> None:

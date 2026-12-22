@@ -57,6 +57,8 @@ class Settings:
     max_pending_jobs: int = 4
     max_concurrent_uploads: int = 2
     max_concurrent_uploads_per_user: int = 1
+    max_user_storage_bytes: int = 20 * 1024**3
+    max_total_storage_bytes: int = 100 * 1024**3
 
     def __post_init__(self) -> None:
         """Reject unsafe or nonsensical resource, network and retention settings."""
@@ -72,6 +74,8 @@ class Settings:
             "max_pending_jobs": self.max_pending_jobs,
             "max_concurrent_uploads": self.max_concurrent_uploads,
             "max_concurrent_uploads_per_user": self.max_concurrent_uploads_per_user,
+            "max_user_storage_bytes": self.max_user_storage_bytes,
+            "max_total_storage_bytes": self.max_total_storage_bytes,
         }
         for name, value in positive_limits.items():
             if value <= 0:
@@ -88,6 +92,8 @@ class Settings:
             raise ValueError(
                 "max_concurrent_uploads_per_user must not exceed max_concurrent_uploads."
             )
+        if self.max_total_storage_bytes < self.max_user_storage_bytes:
+            raise ValueError("max_total_storage_bytes must be at least max_user_storage_bytes.")
         if self.max_active_jobs_per_user > 5:
             raise ValueError("max_active_jobs_per_user must not exceed 5.")
         if self.max_upload_files > 1000:
@@ -135,6 +141,8 @@ class Settings:
             max_pending_jobs=_get_int("MAX_PENDING_JOBS", 4),
             max_concurrent_uploads=_get_int("MAX_CONCURRENT_UPLOADS", 2),
             max_concurrent_uploads_per_user=_get_int("MAX_CONCURRENT_UPLOADS_PER_USER", 1),
+            max_user_storage_bytes=_get_int("MAX_USER_STORAGE_BYTES", 20 * 1024**3),
+            max_total_storage_bytes=_get_int("MAX_TOTAL_STORAGE_BYTES", 100 * 1024**3),
         )
 
 
