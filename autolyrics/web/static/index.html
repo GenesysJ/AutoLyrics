@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
+<body class="unauthenticated">
   <main class="shell">
     <header class="topbar">
       <a class="brand" href="/" aria-label="AutoLyrics home">
@@ -23,6 +23,10 @@
         <span class="brand-word">AUTO<span>LYRICS</span><small>SMART MUSIC LIBRARY</small></span>
       </a>
       <div class="top-actions">
+        <div id="account-bar" class="account-bar" hidden>
+          <span id="account-username" class="account-username"></span>
+          <button id="logout-button" class="icon-button account-logout" type="button">Déconnexion</button>
+        </div>
         <span class="local-indicator"><i></i><span data-i18n="localProcessing">LOCAL PROCESSING</span></span>
         <button id="language-toggle" class="icon-button language-button" type="button" aria-label="Switch language" title="Switch language">FR</button>
         <button id="theme-toggle" class="icon-button" type="button" aria-label="Switch theme" title="Switch theme">
@@ -31,6 +35,32 @@
         </button>
       </div>
     </header>
+
+    <section id="auth-panel" class="auth-panel">
+      <div class="auth-card">
+        <p class="eyebrow" data-auth-copy="eyebrow">YOUR PRIVATE MUSIC SPACE</p>
+        <h1 id="auth-title">Welcome back.</h1>
+        <p id="auth-description" class="auth-description">Sign in to access your music and previous jobs.</p>
+        <form id="auth-form">
+          <label for="auth-username" data-auth-copy="username">Username</label>
+          <input id="auth-username" name="username" type="text" minlength="3" maxlength="32" autocomplete="username" required>
+          <label for="auth-password" data-auth-copy="password">Password</label>
+          <input id="auth-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" required>
+          <button id="auth-submit" class="primary-button" type="submit">Sign in <span class="button-arrow">↗</span></button>
+        </form>
+        <button id="auth-switch" class="auth-switch" type="button">Create an account</button>
+        <p id="auth-error" class="error-message" role="alert" hidden></p>
+        <p class="auth-footnote" data-auth-copy="retention">Your jobs and result archives are automatically deleted after 10 days.</p>
+      </div>
+    </section>
+
+    <section id="recent-jobs" class="recent-jobs" hidden>
+      <div class="recent-heading">
+        <div><p class="eyebrow" data-auth-copy="historyEyebrow">YOUR SPACE</p><h2 data-auth-copy="historyTitle">Recent jobs</h2></div>
+        <button id="refresh-jobs" class="subtle-button" type="button" data-auth-copy="refresh">Refresh</button>
+      </div>
+      <div id="recent-jobs-list" class="recent-jobs-list"></div>
+    </section>
 
     <section class="hero">
       <div class="hero-copy">
