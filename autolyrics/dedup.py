@@ -126,6 +126,19 @@ class DuplicateIndex:
             ).fetchone()
             return int(row[0]) if row else 0
 
+    def prune(self, *, keep_days: int = 10) -> int:
+        """Remove duplicate fingerprints and stored paths older than the retention window."""
+        if not 1 <= keep_days <= 10:
+            raise ValueError("Duplicate-index retention must be between 1 and 10 days.")
+        cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat()
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM processed_tracks WHERE created_at < ?",
+                (cutoff,),
+            )
+            connection.commit()
+            return cursor.rowcount
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path, timeout=30)
         connection.row_factory = sqlite3.Row
