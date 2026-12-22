@@ -114,9 +114,7 @@ class DuplicateIndex:
     def clear_pending(self) -> int:
         """Release reservations left by jobs interrupted during the previous process run."""
         with self._lock, self._connect() as connection:
-            cursor = connection.execute(
-                "DELETE FROM processed_tracks WHERE state = 'pending'"
-            )
+            cursor = connection.execute("DELETE FROM processed_tracks WHERE state = 'pending'")
             connection.commit()
             return cursor.rowcount
 

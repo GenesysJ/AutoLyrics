@@ -107,17 +107,11 @@ class JobStore:
         cutoff = datetime.now(UTC) - timedelta(days=keep_days)
         removed: list[Job] = []
         with self._lock, self._connection() as connection:
-            terminal = [
-                job
-                for job in self._jobs.values()
-                if job.status in self._TERMINAL_STATUSES
-            ]
+            terminal = [job for job in self._jobs.values() if job.status in self._TERMINAL_STATUSES]
             terminal.sort(key=lambda item: _parse_datetime(item.created_at))
 
             remove_ids = {
-                job.job_id
-                for job in terminal
-                if _parse_datetime(job.created_at) < cutoff
+                job.job_id for job in terminal if _parse_datetime(job.created_at) < cutoff
             }
             remaining_count = len(self._jobs) - len(remove_ids)
             for job in terminal:
@@ -173,9 +167,7 @@ class JobStore:
                     created_at TEXT NOT NULL
                 )"""
             )
-            columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(jobs)")
-            }
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(jobs)")}
             if "results_json" not in columns:
                 connection.execute(
                     "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT '[]'"
@@ -189,9 +181,7 @@ class JobStore:
                     FOREIGN KEY(job_id) REFERENCES jobs(job_id) ON DELETE CASCADE
                 )"""
             )
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at)"
-            )
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at)")
         self._jobs: dict[str, Job] = {}
 
     def _load_jobs(self) -> None:

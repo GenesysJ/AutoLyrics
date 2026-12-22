@@ -32,9 +32,28 @@ from autolyrics.models import TrackMetadata
 
 AUDIO_EXTENSIONS = frozenset(
     {
-        ".aif", ".aiff", ".ape", ".asf", ".flac", ".m4a", ".m4b", ".m4p",
-        ".mp3", ".mp4", ".mpc", ".oga", ".ogg", ".opus", ".ofr", ".ofs",
-        ".spx", ".tta", ".wma", ".wav", ".wave", ".wv",
+        ".aif",
+        ".aiff",
+        ".ape",
+        ".asf",
+        ".flac",
+        ".m4a",
+        ".m4b",
+        ".m4p",
+        ".mp3",
+        ".mp4",
+        ".mpc",
+        ".oga",
+        ".ogg",
+        ".opus",
+        ".ofr",
+        ".ofs",
+        ".spx",
+        ".tta",
+        ".wma",
+        ".wav",
+        ".wave",
+        ".wv",
     }
 )
 
@@ -43,9 +62,36 @@ _TRACK_NUMBER_PREFIX = re.compile(r"^\s*\d{1,3}\s*[._-]\s*")
 _LRC_TIMESTAMP = re.compile(r"\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]")
 _FRENCH_WORDS = frozenset(
     {
-        "je", "j", "tu", "nous", "vous", "que", "qui", "dans", "avec", "des",
-        "les", "une", "est", "pas", "sur", "mon", "ma", "mes", "pour", "aux",
-        "mais", "elle", "il", "et", "le", "la", "un", "ce", "cette", "suis",
+        "je",
+        "j",
+        "tu",
+        "nous",
+        "vous",
+        "que",
+        "qui",
+        "dans",
+        "avec",
+        "des",
+        "les",
+        "une",
+        "est",
+        "pas",
+        "sur",
+        "mon",
+        "ma",
+        "mes",
+        "pour",
+        "aux",
+        "mais",
+        "elle",
+        "il",
+        "et",
+        "le",
+        "la",
+        "un",
+        "ce",
+        "cette",
+        "suis",
     }
 )
 
