@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "autolyrics"
-version = "2.2.0"
+version = "2.3.0"
 description = "A bilingual, Docker-ready audio lyrics tagger with multi-source fuzzy matching and verified writes."
 readme = "README.md"
 requires-python = ">=3.12"

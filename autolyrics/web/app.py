@@ -64,7 +64,7 @@ def require_auth(credentials: HTTPBasicCredentials | None = Depends(security)) -
 
 app = FastAPI(
     title="AutoLyrics",
-    version="2.2.0",
+    version="2.3.0",
     description="Multi-source lyric discovery, metadata enrichment and verified audio tag writes.",
     docs_url=None,
     redoc_url=None,

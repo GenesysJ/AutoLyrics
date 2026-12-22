@@ -15,7 +15,7 @@ services:
     environment:
       DATA_DIR: /data
       TMPDIR: /data/tmp
-      AUTOLYRICS_USER_AGENT: \${AUTOLYRICS_USER_AGENT:-AutoLyrics/2.2.0 (https://github.com/GenesysJ/AutoLyrics)}
+      AUTOLYRICS_USER_AGENT: \${AUTOLYRICS_USER_AGENT:-AutoLyrics/2.3.0 (https://github.com/GenesysJ/AutoLyrics)}
       AUTOLYRICS_USERNAME: \${AUTOLYRICS_USERNAME:-}
       AUTOLYRICS_PASSWORD: \${AUTOLYRICS_PASSWORD:-}
 
