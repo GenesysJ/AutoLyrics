@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10131c">
+  <title>Lyric Batcher</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Lyric Batcher home">
+        <span class="brand-mark">♫</span>
+        <span>LYRIC<span class="brand-light">BATCHER</span></span>
+      </a>
+      <span class="version">LOCAL PROCESSING · V1.0</span>
+    </header>
+
+    <section class="intro">
+      <p class="eyebrow">AUDIO LIBRARY ENRICHMENT</p>
+      <h1>Your music.<br><span>Better tagged.</span></h1>
+      <p class="intro-copy">Drop your tracks, a folder or an archive. We inspect metadata, search for likely lyric matches, and return every uploaded file in one ZIP.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="upload-heading">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">01 / UPLOAD</p>
+          <h2 id="upload-heading">Choose your music</h2>
+        </div>
+        <span class="format-note">MP3 · WAV · FLAC · M4A · OGG · OPUS · ZIP · TAR</span>
+      </div>
+
+      <div id="drop-zone" class="drop-zone" role="region" tabindex="0" aria-label="Choose files or drop them here">
+        <div class="upload-icon">↑</div>
+        <p class="drop-title">Drop files or archives here</p>
+        <p class="drop-subtitle">or <button type="button" id="browse-button" class="text-button">browse files</button> · <button type="button" id="folder-button" class="text-button">choose a folder</button></p>
+        <input id="file-input" type="file" accept="audio/*,.zip,.tar,.tgz,.tar.gz,.tbz2,.tar.bz2,.txz,.tar.xz" multiple hidden>
+        <input id="folder-input" type="file" webkitdirectory directory multiple hidden>
+        <div class="drop-foot">ZIP, TAR, TAR.GZ, TAR.BZ2, TAR.XZ and individual audio files</div>
+      </div>
+
+      <div id="file-list" class="file-list" hidden>
+        <div class="file-list-heading"><span>SELECTED FILES</span><button id="clear-files" class="text-button" type="button">Clear</button></div>
+        <div id="file-items"></div>
+      </div>
+
+      <div class="options">
+        <label class="option-row">
+          <span class="option-copy"><strong>Overwrite existing lyrics</strong><small>Replace lyrics already stored in the audio metadata.</small></span>
+          <input id="overwrite" type="checkbox"><span class="switch"></span>
+        </label>
+        <label class="option-row">
+          <span class="option-copy"><strong>Prefer synchronized lyrics</strong><small>Use timestamped lyrics when a provider has them.</small></span>
+          <input id="prefer-synced" type="checkbox" checked><span class="switch"></span>
+        </label>
+        <div class="confidence-row">
+          <div class="confidence-copy"><strong>Minimum match confidence</strong><small>Higher values reduce incorrect matches.</small></div>
+          <div class="range-wrap"><input id="confidence" type="range" min="70" max="100" value="88"><output id="confidence-value">88%</output></div>
+        </div>
+      </div>
+
+      <button id="start-button" class="primary-button" type="button" disabled><span>Enrich my music</span><span class="button-arrow">→</span></button>
+      <p class="privacy-note">Files are processed by this server and are not modified on your device. The result always includes files for which no lyrics were found.</p>
+    </section>
+
+    <section id="job-panel" class="panel job-panel" hidden aria-live="polite">
+      <div class="panel-heading">
+        <div><p class="eyebrow">02 / PROCESSING</p><h2 id="job-title">Working on your library</h2></div>
+        <span id="job-state" class="state-pill">QUEUED</span>
+      </div>
+      <div class="progress-meta"><span id="progress-label">Preparing files…</span><strong id="progress-percent">0%</strong></div>
+      <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
+      <div class="stats">
+        <div><strong id="stat-added">0</strong><span>Lyrics added</span></div>
+        <div><strong id="stat-skipped">0</strong><span>Preserved</span></div>
+        <div><strong id="stat-missed">0</strong><span>No match</span></div>
+        <div><strong id="stat-errors">0</strong><span>Errors</span></div>
+      </div>
+      <div id="results-wrap" class="results-wrap" hidden>
+        <div class="results-heading"><h3>File report</h3><span id="result-count"></span></div>
+        <div class="table-scroll"><table><thead><tr><th>FILE</th><th>RESULT</th><th>MATCH</th></tr></thead><tbody id="result-rows"></tbody></table></div>
+      </div>
+      <div id="download-wrap" class="download-wrap" hidden>
+        <div><strong>Your archive is ready.</strong><small>All uploaded files are included, including tracks without lyrics.</small></div>
+        <a id="download-link" class="download-button" href="#">Download ZIP <span>↓</span></a>
+      </div>
+      <p id="error-message" class="error-message" hidden></p>
+    </section>
+
+    <footer><span>LYRIC BATCHER</span><span>FUZZY MATCHING · SAFE TAG WRITES · DOCKER READY</span></footer>
+  </main>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
