@@ -214,7 +214,9 @@ class JobStore:
                 row["name"] for row in connection.execute("PRAGMA table_info(jobs)")
             }
             migrations = {
-                "user_id": "ALTER TABLE jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'legacy'",
+                "user_id": (
+                    "ALTER TABLE jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'legacy'"
+                ),
                 "output_filename": "ALTER TABLE jobs ADD COLUMN output_filename TEXT",
                 "results_json": "ALTER TABLE jobs ADD COLUMN results_json TEXT NOT NULL DEFAULT '[]'",
             }

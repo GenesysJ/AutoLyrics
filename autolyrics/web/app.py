@@ -19,7 +19,17 @@ from dataclasses import replace
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -94,7 +104,10 @@ def _validate_username(username: str) -> str:
     if not USERNAME_PATTERN.fullmatch(normalized):
         raise HTTPException(
             status_code=422,
-            detail="Le nom d'utilisateur doit contenir 3 à 32 caractères : lettres, chiffres, point, tiret ou souligné.",
+            detail=(
+                "Le nom d'utilisateur doit contenir 3 à 32 caractères : lettres, chiffres, "
+                "point, tiret ou souligné."
+            ),
         )
     return normalized
 
@@ -225,7 +238,10 @@ async def register(
 
     ip_key = _rate_key("register", _client_ip(request))
     if auth_store.consume_rate_limit(ip_key, maximum=5, window_seconds=3600) == 0:
-        raise HTTPException(status_code=429, detail="Trop de créations de comptes. Réessaie plus tard.")
+        raise HTTPException(
+            status_code=429,
+            detail="Trop de créations de comptes. Réessaie plus tard.",
+        )
 
     try:
         user = auth_store.create_user(username, payload.password)
@@ -340,11 +356,17 @@ async def create_job(
     normalize_existing_lyrics: Annotated[bool, Form()] = True,
 ) -> dict[str, str]:
     if not files:
-        raise HTTPException(status_code=400, detail="Ajoute au moins un fichier audio ou une archive.")
+        raise HTTPException(
+            status_code=400,
+            detail="Ajoute au moins un fichier audio ou une archive.",
+        )
     if len(files) > settings.max_upload_files:
         raise HTTPException(status_code=413, detail="Trop de fichiers envoyés.")
     if not 50.0 <= min_confidence <= 100.0:
-        raise HTTPException(status_code=422, detail="La confiance minimale doit être comprise entre 50 et 100.")
+        raise HTTPException(
+            status_code=422,
+            detail="La confiance minimale doit être comprise entre 50 et 100.",
+        )
 
     cleanup_expired_data()
     if job_store.count_active(user.user_id) >= settings.max_active_jobs_per_user:
@@ -364,7 +386,10 @@ async def create_job(
         total_upload_bytes += upload.file.tell()
         upload.file.seek(0)
     if total_upload_bytes > settings.max_upload_bytes:
-        raise HTTPException(status_code=413, detail="La taille totale de l'envoi dépasse la limite autorisée.")
+        raise HTTPException(
+            status_code=413,
+            detail="La taille totale de l'envoi dépasse la limite autorisée.",
+        )
 
     job_id = uuid.uuid4().hex
     user_data_dir = settings.data_dir / "users" / user.user_id
@@ -450,7 +475,10 @@ async def create_job(
             phase="Server unavailable",
             error_message="Le serveur n'a pas pu démarrer le traitement.",
         )
-        raise HTTPException(status_code=503, detail="Le serveur ne peut pas démarrer le traitement.") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="Le serveur ne peut pas démarrer le traitement.",
+        ) from exc
 
     return {"job_id": job_id, "status": "queued"}
 
@@ -539,7 +567,10 @@ def _run_job(
             job_id,
             status="failed",
             phase="Échec du traitement",
-            error_message="Le traitement a échoué. Les fichiers envoyés sont conservés dans le délai de rétention.",
+            error_message=(
+                "Le traitement a échoué. Les fichiers envoyés sont conservés "
+                "dans le délai de rétention."
+            ),
         )
     finally:
         if processor is not None:
@@ -580,14 +611,14 @@ def cleanup_expired_data() -> None:
 
 
 def _retention_worker(stop: threading.Event) -> None:
-    while not stop.wait(3600):
+    while not stop.wait(300):
         try:
             cleanup_expired_data()
         except Exception:
             LOGGER.exception("Scheduled retention cleanup failed")
 
 
-# Clean immediately on startup, then every hour even when nobody visits the application.
+# Clean immediately on startup, then every five minutes even when nobody visits the application.
 try:
     cleanup_expired_data()
     for account in auth_store.list_users():
