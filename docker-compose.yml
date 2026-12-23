@@ -15,6 +15,8 @@ services:
     environment:
       DATA_DIR: /data
       TMPDIR: /data/tmp
+      INTEGRATION_API_TOKEN: ${INTEGRATION_API_TOKEN:-}
+      INTEGRATION_LIBRARY_ROOT: ${INTEGRATION_LIBRARY_ROOT:-}
       AUTOLYRICS_USER_AGENT: ${AUTOLYRICS_USER_AGENT:-AutoLyrics/2.4.0 (https://github.com/GenesysJ/AutoLyrics)}
 
       # Un compte par utilisateur. Les mots de passe et sessions sont hachés côté serveur.

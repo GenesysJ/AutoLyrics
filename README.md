@@ -139,6 +139,53 @@ AutoLyrics reconnaît notamment MP3, WAV, AIFF, FLAC, M4A, MP4, OGG, Opus, WMA, 
 
 Les archives ZIP et TAR sont prises en charge, y compris `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz` et `.txz`. Les archives RAR et 7z ne sont pas extraites.
 
+
+## Intégration locale d'une bibliothèque
+
+Une route d'intégration interne permet à un autre conteneur de demander l'ajout de paroles à un fichier déjà présent dans la bibliothèque. Elle n'expose pas les paroles en clair et n'accepte qu'un chemin relatif sous le dossier configuré.
+
+Dans le conteneur, configure :
+
+```dotenv
+INTEGRATION_API_TOKEN=<secret aléatoire d'au moins 32 caractères>
+INTEGRATION_LIBRARY_ROOT=/music
+```
+
+Monte le dossier musical sur `/music` avec les droits de lecture et d'écriture. Ne publie pas le port AutoLyrics sur le réseau de l'hôte : l'appel doit rester sur un réseau Docker privé.
+
+### Requête
+
+```http
+POST /api/v1/library/enrich
+Authorization: Bearer <secret>
+Content-Type: application/json
+```
+
+```json
+{
+  "path": "Artiste/Album/01 - Titre.flac"
+}
+```
+
+AutoLyrics vérifie d'abord les paroles simples et synchronisées déjà présentes. S'il n'en trouve pas, il utilise ses fournisseurs habituels, écrit les paroles dans les tags audio, puis relit les tags pour vérifier l'écriture. Le flux audio n'est pas réencodé.
+
+Réponse indicative :
+
+```json
+{
+  "path": "Artiste/Album/01 - Titre.flac",
+  "status": "lyrics_added_synced",
+  "message": "Les paroles ont été enregistrées et vérifiées.",
+  "source": "LRCLIB",
+  "confidence": 98.0,
+  "verification_passed": true
+}
+```
+
+Les états possibles sont ceux du moteur : `lyrics_added`, `lyrics_added_synced`, `already_has_lyrics`, `instrumental`, `not_found`, `low_confidence`, `unsupported` et `error`.
+
+Cette route est une interface de service à service, pas une API publique de recherche de paroles. Le secret doit rester dans les variables d'environnement, ne jamais être publié dans les logs et ne doit être transmis qu'à un service de confiance sur le réseau Docker.
+
 ## API développeur (en préparation)
 
 Une API développeur versionnée sous `/api/v1` est en cours de conception. Les routes `/api/*` actuellement présentes servent principalement l'interface web et **ne constituent pas encore un contrat public stable** pour les intégrations externes.

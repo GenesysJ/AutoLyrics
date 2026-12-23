@@ -452,7 +452,11 @@ def _resolve_library_track(relative_path: str) -> Path:
     if not relative_path or "\\" in relative_path or "\x00" in relative_path:
         raise HTTPException(status_code=422, detail="Chemin de fichier invalide.")
     relative = PurePosixPath(relative_path)
-    if relative.is_absolute() or not relative.parts or any(part in {".", ".."} for part in relative.parts):
+    if (
+        relative.is_absolute()
+        or not relative.parts
+        or any(part in {".", ".."} for part in relative.parts)
+    ):
         raise HTTPException(status_code=422, detail="Chemin de fichier invalide.")
 
     candidate = root

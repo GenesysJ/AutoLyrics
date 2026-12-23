@@ -81,7 +81,7 @@ class LyricsProcessor:
             skip_duplicates=False,
             overwrite=False,
         )
-        result, _reserved_digest = self._process_one(
+        result, _ = self._process_one(
             path,
             path.parent,
             selected_options,
