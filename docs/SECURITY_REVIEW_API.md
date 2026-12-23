@@ -96,26 +96,40 @@ Le Dockerfile lance actuellement Uvicorn avec un seul worker. Le `JobStore` cons
 
 Ne pas passer à plusieurs workers ou plusieurs réplicas en changeant simplement `--workers`. Il faut d'abord une file de tâches durable, des réservations atomiques partagées et un état de job cohérent entre processus.
 
-#### 9. Inspections et journaux
+#### 9. Redirections et réponses des fournisseurs
+
+Les trois clients HTTP des fournisseurs de paroles (`LRCLIB`, `LyricsDB`, `Lyrics.ovh`) sont configurés avec `follow_redirects=True`. C'est un point concret à revoir avant d'exposer davantage de fonctionnalités : une redirection fournie par un service tiers élargit les destinations auxquelles le serveur accepte d'émettre des requêtes.
+
+À faire :
+- désactiver le suivi automatique par défaut ;
+- si un fournisseur exige des redirections, les traiter explicitement avec un nombre de sauts limité, HTTPS obligatoire et une allowlist stricte de noms d'hôtes ;
+- refuser les redirections vers les IP privées, loopback, link-local, adresses de métadonnées cloud et toute destination hors allowlist ;
+- vérifier qu'aucun en-tête spécifique au fournisseur (par exemple une clé LRCLIB) ne peut fuiter lors d'une redirection inter-origine ;
+- plafonner les octets lus pour chaque réponse externe et vérifier le type de contenu attendu avant parsing JSON/texte ;
+- conserver des timeouts explicites et ajouter des tests simulant des redirections vers localhost, une origine non autorisée, une rétrogradation HTTPS→HTTP, une boucle et une réponse surdimensionnée.
+
+Le fait que les URL de base soient fixes réduit le contrôle direct de l'utilisateur, mais ne rend pas les redirections externes sûres par elles-mêmes. Cette recommandation vise le risque OWASP de consommation non sûre d'API tierces et de SSRF indirecte.
+
+#### 10. Inspections et journaux
 
 - Ajouter un identifiant de requête serveur propagé dans les réponses et logs.
 - Ne pas journaliser Authorization, Cookie, CSRF, mots de passe, contenu des paroles ou corps multipart.
 - Journaliser les événements de cycle de vie des clés (création/révocation/expiration) avec un identifiant non secret.
 - Prévoir des alertes sur les pics de 401/403/429, erreurs fournisseurs, temps de traitement et stockage presque plein.
 
-#### 10. Contrat de réponse public
+#### 11. Contrat de réponse public
 
 Ne pas exposer directement `JobStore.as_dict()` ni sérialiser les modèles internes sans whitelist. Définir des schémas publics : les champs exposés doivent être délibérés, documentés et testés.
 
 Garder `Cache-Control: no-store` pour les données privées et les téléchargements. Ajouter des erreurs normalisées qui ne révèlent aucune trace ni détail système.
 
-#### 11. Documentation et inventaire
+#### 12. Documentation et inventaire
 
 FastAPI est initialisé avec `docs_url=None`, `redoc_url=None` et `openapi_url=None`. C'est un choix raisonnable pour l'interface actuelle ; l'API v1 doit toutefois disposer d'un OpenAPI dédié et à jour, sans exposer involontairement les routes internes.
 
 Pas de CORS par défaut. Si un client navigateur est officiellement pris en charge, ajouter une allowlist d'origines exacte, méthodes et en-têtes.
 
-#### 12. Durcissement de la chaîne logicielle
+#### 13. Durcissement de la chaîne logicielle
 
 La CI effectue déjà `pip-audit` et le build Docker, et les Actions visibles sont épinglées par SHA. Améliorations possibles :
 - scan de l'image finale (Trivy ou équivalent) ;
