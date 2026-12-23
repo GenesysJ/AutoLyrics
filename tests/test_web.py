@@ -404,7 +404,6 @@ def test_docs_are_disabled_on_self_hosted_instance() -> None:
     assert client.get("/health").json() == {"status": "ok"}
 
 
-
 def test_library_integration_requires_a_valid_bearer_token(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("INTEGRATION_API_TOKEN", "a" * 64)
     monkeypatch.setenv("INTEGRATION_LIBRARY_ROOT", str(tmp_path))
@@ -436,9 +435,7 @@ def test_library_integration_rejects_path_traversal(tmp_path, monkeypatch) -> No
     assert response.status_code == 422
 
 
-def test_library_integration_skips_files_that_already_have_lyrics(
-    tmp_path, monkeypatch
-) -> None:
+def test_library_integration_skips_files_that_already_have_lyrics(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("INTEGRATION_API_TOKEN", "c" * 64)
     monkeypatch.setenv("INTEGRATION_LIBRARY_ROOT", str(tmp_path))
     track = tmp_path / "track.mp3"
