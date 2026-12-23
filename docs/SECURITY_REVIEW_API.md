@@ -198,6 +198,7 @@ La conception v1 doit explicitement couvrir les catégories OWASP API Security T
 - API3 — Broken Object Property Level Authorization : schémas publics à liste blanche ;
 - API4 — Unrestricted Resource Consumption : upload, extraction, stockage, débit et file ;
 - API5 — Broken Function Level Authorization : scopes contrôlés sur chaque opération ;
+- API6 — Unrestricted Access to Sensitive Business Flows : empêcher l'automatisation abusive des soumissions, même lorsque chaque appel est authentifié ;
 - API7 — SSRF : ne pas accepter d'URL arbitraire comme source audio ni comme cible de callback ;
 - API8/API9 — configuration et inventaire : OpenAPI v1, CORS explicite, versions et surface d'exposition ;
 - API10 — Unsafe Consumption of APIs : validation des réponses des fournisseurs, délais, budgets, gestion des redirections et données tierces non fiables.
@@ -205,4 +206,4 @@ La conception v1 doit explicitement couvrir les catégories OWASP API Security T
 Références :
 - [OWASP API Security Top 10 — 2023](https://owasp.org/API-Security/editions/2023/en/0x11-t10/)
 - [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html)
-- [OWASP API10 — Unsafe Consumption of APIs](https://owasp.org/www-project-api-security/)
+- [OWASP API Security Top 10 — page officielle du projet](https://owasp.org/projects/api-security-project/)
