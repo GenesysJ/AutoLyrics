@@ -18,6 +18,10 @@ RUN pip install --no-cache-dir . \
     && mkdir -p /data/jobs /data/tmp \
     && chown -R 10001:10001 /app /data
 
+LABEL org.opencontainers.image.title="AutoLyrics" \
+      org.opencontainers.image.source="https://github.com/GenesysJ/AutoLyrics" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later"
+
 USER 10001:10001
 
 VOLUME ["/data"]
