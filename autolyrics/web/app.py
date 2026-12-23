@@ -463,7 +463,10 @@ def _resolve_library_track(relative_path: str) -> Path:
     for part in relative.parts:
         candidate = candidate / part
         if candidate.is_symlink():
-            raise HTTPException(status_code=422, detail="Les liens symboliques ne sont pas acceptés.")
+            raise HTTPException(
+                status_code=422,
+                detail="Les liens symboliques ne sont pas acceptés.",
+            )
 
     try:
         resolved = candidate.resolve(strict=True)
