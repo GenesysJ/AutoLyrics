@@ -32,7 +32,7 @@ Le risque principal n'est donc pas de remplacer toute la sécurité existante. I
 
 ### P0 — Bloquants de conception
 
-#### 0. Migrations persistantes et reprise
+#### Migrations persistantes et reprise
 
 Le stockage repose aujourd'hui sur deux bases SQLite distinctes et un registre de tâches rechargé en mémoire. Les nouveaux enregistrements (clés API et idempotence) exigent des migrations versionnées et atomiques, des index adaptés et une sauvegarde cohérente des fichiers SQLite en mode WAL. Les tâches actives sont marquées interrompues à la relance ; elles ne sont pas automatiquement rejouées. Le contrat API doit le documenter, sinon un client peut interpréter à tort une tâche interrompue comme une panne transitoire et provoquer un traitement doublé.
 
@@ -118,7 +118,7 @@ En complément, les parseurs de `Retry-After` des fournisseurs peuvent produire 
 
 Le fait que les URL de base soient fixes réduit le contrôle direct de l'utilisateur, mais ne rend pas les redirections externes sûres par elles-mêmes. Cette recommandation vise le risque OWASP de consommation non sûre d'API tierces et de SSRF indirecte.
 
-#### 10a. Limitation des tentatives invalides
+#### Limitation des tentatives invalides
 
 Ne pas limiter seulement par `(key_id, IP)` : `key_id` est une valeur présentée par le client et peut être renouvelée à chaque tentative. Appliquer avant l'authentification un budget par IP/source et un budget global, puis après authentification les limites par clé et par compte. L'adresse client derrière un proxy n'est exploitable que si les CIDR des proxies de confiance sont définis ; ne jamais faire confiance au premier `X-Forwarded-For` reçu.
 
@@ -129,7 +129,7 @@ Ne pas limiter seulement par `(key_id, IP)` : `key_id` est une valeur présenté
 - Journaliser les événements de cycle de vie des clés (création/révocation/expiration) avec un identifiant non secret.
 - Prévoir des alertes sur les pics de 401/403/429, erreurs fournisseurs, temps de traitement et stockage presque plein.
 
-#### 11a. Pagination réellement bornée
+#### Pagination réellement bornée
 
 Le registre stocke les résultats par position dans `job_results(job_id, position)`, ce qui permet une pagination par position. Interroger la base avec une limite stricte et un curseur signé lié au propriétaire. Pour la liste des tâches, ordonner par date + identifiant et ajouter l'index composite correspondant. Ne pas charger puis sérialiser l'ensemble des résultats d'une tâche pouvant contenir des milliers de fichiers.
 
@@ -139,7 +139,7 @@ Ne pas exposer directement `JobStore.as_dict()` ni sérialiser les modèles inte
 
 Garder `Cache-Control: no-store` pour les données privées et les téléchargements. Ajouter des erreurs normalisées qui ne révèlent aucune trace ni détail système.
 
-#### 12a. Traitement de fichiers non fiables
+#### Traitement de fichiers non fiables
 
 L'upload d'un audio malformé peut solliciter les parseurs et le moteur de traitement dans le même conteneur que l'API. Les limites Docker globales protègent la machine, mais un processus worker isolé avec budgets CPU, mémoire et durée par job réduit le risque qu'un seul fichier affecte la disponibilité de l'API. C'est une amélioration recommandée avant d'accepter des uploads d'utilisateurs inconnus sur une instance publique.
 
