@@ -139,6 +139,15 @@ AutoLyrics reconnaît notamment MP3, WAV, AIFF, FLAC, M4A, MP4, OGG, Opus, WMA, 
 
 Les archives ZIP et TAR sont prises en charge, y compris `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz` et `.txz`. Les archives RAR et 7z ne sont pas extraites.
 
+## API développeur (en préparation)
+
+Une API développeur versionnée sous `/api/v1` est en cours de conception. Les routes `/api/*` actuellement présentes servent principalement l'interface web et **ne constituent pas encore un contrat public stable** pour les intégrations externes.
+
+- [Architecture proposée de l'API v1](docs/API_V1_ARCHITECTURE.md)
+- [Revue de sécurité et critères de validation](docs/SECURITY_REVIEW_API.md)
+
+Tant que l'API v1 n'est pas implémentée et publiée, les intégrations tierces ne doivent pas dépendre de ces routes internes.
+
 ## Sécurité et confidentialité
 
 - Les requêtes SQL utilisent des paramètres liés, pas de concaténation de saisies utilisateur.
