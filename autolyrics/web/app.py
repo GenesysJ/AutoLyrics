@@ -16,7 +16,7 @@ import zipfile
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from dataclasses import replace
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -43,7 +43,7 @@ from autolyrics.archives import (
     create_output_archive,
     is_archive_name,
 )
-from autolyrics.audio import is_audio_file
+from autolyrics.audio import is_audio_file, read_existing_lyrics, read_existing_synced_lyrics
 from autolyrics.auth import (
     AuthStore,
     DuplicateUsernameError,
@@ -187,12 +187,20 @@ executor = ThreadPoolExecutor(
     thread_name_prefix="autolyrics",
 )
 
+_library_enrichment_gate = threading.BoundedSemaphore(value=1)
+
 
 class CredentialsPayload(BaseModel):
     """JSON payload for account registration and login."""
 
     username: str
     password: str
+
+
+class LibraryEnrichmentPayload(BaseModel):
+    """Relative path of a library file to enrich through the trusted local integration."""
+
+    path: str
 
 
 def _token_hash(token: str) -> str:
@@ -407,6 +415,131 @@ async def index() -> FileResponse:
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+def _require_library_integration(request: Request) -> None:
+    """Authenticate the internal Music Hub client with a high-entropy shared secret."""
+    expected = os.getenv("INTEGRATION_API_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=404, detail="Intégration désactivée.")
+    if len(expected) < 32:
+        LOGGER.error("INTEGRATION_API_TOKEN must contain at least 32 characters.")
+        raise HTTPException(status_code=503, detail="Intégration mal configurée.")
+
+    scheme, separator, supplied = request.headers.get("authorization", "").partition(" ")
+    if (
+        not separator
+        or scheme.casefold() != "bearer"
+        or not supplied
+        or not secrets.compare_digest(supplied, expected)
+    ):
+        raise HTTPException(status_code=401, detail="Authentification invalide.")
+
+
+def _resolve_library_track(relative_path: str) -> Path:
+    """Resolve a file strictly inside the configured library; reject traversal and symlinks."""
+    configured_root = os.getenv("INTEGRATION_LIBRARY_ROOT", "").strip()
+    if not configured_root:
+        raise HTTPException(status_code=503, detail="Bibliothèque non configurée.")
+
+    try:
+        root = Path(configured_root).resolve(strict=True)
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="Bibliothèque indisponible.") from exc
+    if not root.is_dir():
+        raise HTTPException(status_code=503, detail="Bibliothèque indisponible.")
+
+    if not relative_path or "\\" in relative_path or "\x00" in relative_path:
+        raise HTTPException(status_code=422, detail="Chemin de fichier invalide.")
+    relative = PurePosixPath(relative_path)
+    if relative.is_absolute() or not relative.parts or any(part in {".", ".."} for part in relative.parts):
+        raise HTTPException(status_code=422, detail="Chemin de fichier invalide.")
+
+    candidate = root
+    for part in relative.parts:
+        candidate = candidate / part
+        if candidate.is_symlink():
+            raise HTTPException(status_code=422, detail="Les liens symboliques ne sont pas acceptés.")
+
+    try:
+        resolved = candidate.resolve(strict=True)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Fichier introuvable.") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Fichier inaccessible.") from exc
+
+    if not resolved.is_relative_to(root):
+        raise HTTPException(status_code=403, detail="Chemin en dehors de la bibliothèque.")
+    if not resolved.is_file():
+        raise HTTPException(status_code=422, detail="Le chemin ne désigne pas un fichier.")
+    if not is_audio_file(resolved):
+        raise HTTPException(status_code=415, detail="Format audio non pris en charge.")
+
+    try:
+        if resolved.stat().st_size > settings.max_upload_bytes:
+            raise HTTPException(status_code=413, detail="Fichier trop volumineux.")
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Fichier inaccessible.") from exc
+
+    return resolved
+
+
+@app.post("/api/v1/library/enrich")
+def enrich_library_track(
+    payload: LibraryEnrichmentPayload,
+    request: Request,
+) -> dict[str, object]:
+    """Add verified lyrics to one library file without returning the lyrics themselves."""
+    _require_library_integration(request)
+    track_path = _resolve_library_track(payload.path)
+
+    if not _library_enrichment_gate.acquire(blocking=False):
+        raise HTTPException(
+            status_code=429,
+            detail="Un autre fichier est déjà en cours de traitement.",
+            headers={"Retry-After": "5"},
+        )
+
+    processor: LyricsProcessor | None = None
+    try:
+        existing_plain = read_existing_lyrics(track_path)
+        existing_synced = read_existing_synced_lyrics(track_path)
+        if existing_plain.strip() or existing_synced.strip():
+            return {
+                "path": payload.path,
+                "status": "already_has_lyrics",
+                "message": "Le fichier contient déjà des paroles. Il est resté inchangé.",
+                "verification_passed": True,
+            }
+
+        processor = LyricsProcessor(settings)
+        result = processor.process_file(
+            track_path,
+            ProcessingOptions(
+                overwrite=False,
+                prefer_synced=True,
+                min_confidence=86.0,
+                skip_duplicates=False,
+                enrich_metadata=True,
+                deep_metadata=False,
+                normalize_existing_lyrics=True,
+            ),
+            job_id=f"library-{uuid.uuid4().hex}",
+        )
+        return {
+            "path": payload.path,
+            "status": result.status,
+            "message": result.message,
+            "source": result.source,
+            "confidence": result.confidence,
+            "matched_title": result.matched_title,
+            "matched_artist": result.matched_artist,
+            "verification_passed": result.verification_passed,
+        }
+    finally:
+        if processor is not None:
+            processor.close()
+        _library_enrichment_gate.release()
 
 
 @app.post("/api/auth/register", status_code=201)

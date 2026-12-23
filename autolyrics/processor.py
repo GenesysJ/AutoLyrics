@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TypedDict
 
@@ -59,6 +60,34 @@ class LyricsProcessor:
         for provider in self.providers:
             provider.close()
         self.metadata_enricher.close()
+
+    def process_file(
+        self,
+        path: Path,
+        options: ProcessingOptions | None = None,
+        *,
+        job_id: str = "library-integration",
+    ) -> FileResult:
+        """Process one file in place, preserving existing lyrics and the original audio stream."""
+        if not path.is_file() or not is_audio_file(path):
+            return FileResult(
+                filename=path.name,
+                status="unsupported",
+                message="Le fichier n'est pas un fichier audio pris en charge.",
+            )
+
+        selected_options = replace(
+            options or ProcessingOptions(),
+            skip_duplicates=False,
+            overwrite=False,
+        )
+        result, _reserved_digest = self._process_one(
+            path,
+            path.parent,
+            selected_options,
+            job_id,
+        )
+        return result
 
     def process_directory(
         self,

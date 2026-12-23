@@ -402,3 +402,61 @@ def test_docs_are_disabled_on_self_hosted_instance() -> None:
     assert client.get("/docs").status_code == 404
     assert client.get("/openapi.json").status_code == 404
     assert client.get("/health").json() == {"status": "ok"}
+
+
+
+def test_library_integration_requires_a_valid_bearer_token(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("INTEGRATION_API_TOKEN", "a" * 64)
+    monkeypatch.setenv("INTEGRATION_LIBRARY_ROOT", str(tmp_path))
+    (tmp_path / "track.mp3").write_bytes(b"audio")
+    client = TestClient(web_app.app)
+
+    missing = client.post("/api/v1/library/enrich", json={"path": "track.mp3"})
+    invalid = client.post(
+        "/api/v1/library/enrich",
+        json={"path": "track.mp3"},
+        headers={"Authorization": "Bearer wrong"},
+    )
+
+    assert missing.status_code == 401
+    assert invalid.status_code == 401
+
+
+def test_library_integration_rejects_path_traversal(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("INTEGRATION_API_TOKEN", "b" * 64)
+    monkeypatch.setenv("INTEGRATION_LIBRARY_ROOT", str(tmp_path))
+    client = TestClient(web_app.app)
+
+    response = client.post(
+        "/api/v1/library/enrich",
+        json={"path": "../outside.mp3"},
+        headers={"Authorization": f"Bearer {'b' * 64}"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_library_integration_skips_files_that_already_have_lyrics(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("INTEGRATION_API_TOKEN", "c" * 64)
+    monkeypatch.setenv("INTEGRATION_LIBRARY_ROOT", str(tmp_path))
+    track = tmp_path / "track.mp3"
+    track.write_bytes(b"audio")
+    monkeypatch.setattr(web_app, "is_audio_file", lambda _path: True)
+    monkeypatch.setattr(web_app, "read_existing_lyrics", lambda _path: "Déjà des paroles")
+    monkeypatch.setattr(web_app, "read_existing_synced_lyrics", lambda _path: "")
+
+    def unexpected_processor(_settings):
+        raise AssertionError("A file with existing lyrics must not be processed.")
+
+    monkeypatch.setattr(web_app, "LyricsProcessor", unexpected_processor)
+    client = TestClient(web_app.app)
+    response = client.post(
+        "/api/v1/library/enrich",
+        json={"path": "track.mp3"},
+        headers={"Authorization": f"Bearer {'c' * 64}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "already_has_lyrics"
