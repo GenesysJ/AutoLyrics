@@ -32,6 +32,12 @@ Le risque principal n'est donc pas de remplacer toute la sécurité existante. I
 
 ### P0 — Bloquants de conception
 
+#### 0. Migrations persistantes et reprise
+
+Le stockage repose aujourd'hui sur deux bases SQLite distinctes et un registre de tâches rechargé en mémoire. Les nouveaux enregistrements (clés API et idempotence) exigent des migrations versionnées et atomiques, des index adaptés et une sauvegarde cohérente des fichiers SQLite en mode WAL. Les tâches actives sont marquées interrompues à la relance ; elles ne sont pas automatiquement rejouées. Le contrat API doit le documenter, sinon un client peut interpréter à tort une tâche interrompue comme une panne transitoire et provoquer un traitement doublé.
+
+À faire : migrations avec version de schéma, rollback en cas d'erreur, tests depuis une base de version précédente, sauvegarde/restauration testée et nettoyage des réservations d'idempotence/upload abandonnées.
+
 #### 1. Créer une authentification machine dédiée
 
 Les routes actuelles utilisent une session cookie et CSRF. Ne pas demander aux intégrateurs de partager un cookie navigateur ou un mot de passe.
@@ -98,7 +104,7 @@ Ne pas passer à plusieurs workers ou plusieurs réplicas en changeant simplemen
 
 #### 9. Redirections et réponses des fournisseurs
 
-Les trois clients HTTP des fournisseurs de paroles (`LRCLIB`, `LyricsDB`, `Lyrics.ovh`) sont configurés avec `follow_redirects=True`. C'est un point concret à revoir avant d'exposer davantage de fonctionnalités : une redirection fournie par un service tiers élargit les destinations auxquelles le serveur accepte d'émettre des requêtes.
+Les clients HTTP de `LRCLIB`, `LyricsDB`, `Lyrics.ovh` **et MusicBrainz** sont configurés avec `follow_redirects=True`. C'est un point concret à revoir avant d'exposer davantage de fonctionnalités : une redirection fournie par un service tiers élargit les destinations auxquelles le serveur accepte d'émettre des requêtes.
 
 À faire :
 - désactiver le suivi automatique par défaut ;
@@ -108,7 +114,13 @@ Les trois clients HTTP des fournisseurs de paroles (`LRCLIB`, `LyricsDB`, `Lyric
 - plafonner les octets lus pour chaque réponse externe et vérifier le type de contenu attendu avant parsing JSON/texte ;
 - conserver des timeouts explicites et ajouter des tests simulant des redirections vers localhost, une origine non autorisée, une rétrogradation HTTPS→HTTP, une boucle et une réponse surdimensionnée.
 
+En complément, les parseurs de `Retry-After` des fournisseurs peuvent produire des délais de sommeil très longs si une réponse tierce annonce une valeur extrême : borner chaque délai et la durée totale de retry du job. Les appels `.get()` lisent actuellement les réponses avant parsing ; fixer une taille maximale de réponse (avec lecture streaming et compteur d'octets, pas uniquement un contrôle de `Content-Length`) pour empêcher une réponse inattendue de saturer la mémoire. Le plafond doit être propre à chaque fournisseur et compatible avec les réponses normales de paroles et de métadonnées.
+
 Le fait que les URL de base soient fixes réduit le contrôle direct de l'utilisateur, mais ne rend pas les redirections externes sûres par elles-mêmes. Cette recommandation vise le risque OWASP de consommation non sûre d'API tierces et de SSRF indirecte.
+
+#### 10a. Limitation des tentatives invalides
+
+Ne pas limiter seulement par `(key_id, IP)` : `key_id` est une valeur présentée par le client et peut être renouvelée à chaque tentative. Appliquer avant l'authentification un budget par IP/source et un budget global, puis après authentification les limites par clé et par compte. L'adresse client derrière un proxy n'est exploitable que si les CIDR des proxies de confiance sont définis ; ne jamais faire confiance au premier `X-Forwarded-For` reçu.
 
 #### 10. Inspections et journaux
 
@@ -117,11 +129,19 @@ Le fait que les URL de base soient fixes réduit le contrôle direct de l'utilis
 - Journaliser les événements de cycle de vie des clés (création/révocation/expiration) avec un identifiant non secret.
 - Prévoir des alertes sur les pics de 401/403/429, erreurs fournisseurs, temps de traitement et stockage presque plein.
 
+#### 11a. Pagination réellement bornée
+
+Le registre stocke les résultats par position dans `job_results(job_id, position)`, ce qui permet une pagination par position. Interroger la base avec une limite stricte et un curseur signé lié au propriétaire. Pour la liste des tâches, ordonner par date + identifiant et ajouter l'index composite correspondant. Ne pas charger puis sérialiser l'ensemble des résultats d'une tâche pouvant contenir des milliers de fichiers.
+
 #### 11. Contrat de réponse public
 
 Ne pas exposer directement `JobStore.as_dict()` ni sérialiser les modèles internes sans whitelist. Définir des schémas publics : les champs exposés doivent être délibérés, documentés et testés.
 
 Garder `Cache-Control: no-store` pour les données privées et les téléchargements. Ajouter des erreurs normalisées qui ne révèlent aucune trace ni détail système.
+
+#### 12a. Traitement de fichiers non fiables
+
+L'upload d'un audio malformé peut solliciter les parseurs et le moteur de traitement dans le même conteneur que l'API. Les limites Docker globales protègent la machine, mais un processus worker isolé avec budgets CPU, mémoire et durée par job réduit le risque qu'un seul fichier affecte la disponibilité de l'API. C'est une amélioration recommandée avant d'accepter des uploads d'utilisateurs inconnus sur une instance publique.
 
 #### 12. Documentation et inventaire
 
@@ -163,6 +183,12 @@ Ces outils doivent compléter, et non remplacer, les tests de sécurité fonctio
 | Appel à une route privée sans scope | refus |
 | Session web + requête cross-origin | protections CSRF existantes maintenues |
 | Plusieurs appels concurrents dépassant le quota | plafond respecté atomiquement |
+| Tentatives avec des key_id aléatoires | budget IP/global toujours appliqué |
+| Redirection d'un fournisseur vers une IP privée | aucune requête interne émise |
+| Réponse fournisseur surdimensionnée | lecture interrompue sous le plafond configuré |
+| Retry-After fournisseur démesuré | durée de retry bornée |
+| Tâche active lors d'un redémarrage | état public conforme à la politique d'interruption documentée |
+| Migration depuis la base précédente | schéma cohérent ou démarrage refusé sans corruption |
 
 ## Évaluation par rapport aux risques OWASP API
 
