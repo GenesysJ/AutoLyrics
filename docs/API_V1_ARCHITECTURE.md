@@ -92,12 +92,12 @@ al_live_<key_id>.<secret>
 - Affichage : la valeur complète n'est renvoyée qu'une fois à la création. Elle ne peut ensuite être ni relue ni récupérée.
 - Présentation : uniquement dans `Authorization: Bearer <clé>`. Jamais dans une URL, un paramètre de requête, un nom de fichier ou un message d'erreur.
 
-La comparaison de l'empreinte doit être faite en temps constant. Les logs, traces, rapports d'erreur et métriques doivent masquer l'en-tête `Authorization`.
+La vérification charge l'enregistrement via l'identifiant public puis compare l'empreinte du secret avec `hmac.compare_digest`. Le secret doit être produit à partir d'au moins 32 octets aléatoires (`secrets.token_urlsafe(32)`). Une empreinte SHA-256 est appropriée pour ce secret à haute entropie ; ce n'est pas le cas pour les mots de passe humains, qui restent en Argon2id. Les logs, traces, rapports d'erreur et métriques doivent masquer l'en-tête `Authorization`.
 
 ### Cycle de vie
 
 Chaque clé comporte :
-- un identifiant, un nom lisible et son propriétaire ;
+- un identifiant aléatoire public (non secret), un nom lisible et son propriétaire ;
 - un préfixe public non sensible pour l'identifier dans l'interface ;
 - une liste de scopes ;
 - une date de création, une expiration et éventuellement une date de révocation ;
@@ -110,9 +110,11 @@ Politique proposée :
 - plafond de clés actives par compte : 10 ;
 - rotation : créer la nouvelle clé, migrer le client, vérifier son usage, puis révoquer l'ancienne ;
 - révocation immédiate, sans attendre le redémarrage du serveur ;
-- journaliser création, révocation, expiration et échec d'authentification sans jamais journaliser le secret.
+- journaliser création, révocation, expiration et échec d'authentification sans jamais journaliser le secret ;
+- mettre à jour `last_used_at` de façon limitée (par exemple au plus une fois toutes les 5 minutes par clé) pour éviter une écriture SQLite à chaque requête ;
+- vérifier l'état en base à chaque requête, ou invalider strictement tout cache lors d'une révocation, afin que la révocation soit réellement immédiate.
 
-Les clés sont gérées uniquement par une session web authentifiée et protégée par CSRF. Les routes de gestion ne doivent pas être accessibles avec une autre clé API. La création et la révocation devraient exiger une ré-authentification récente ou une confirmation du mot de passe.
+Les clés sont gérées uniquement par une session web authentifiée et protégée par CSRF. Les routes de gestion ne doivent pas être accessibles avec une autre clé API. La création et la révocation devraient exiger une ré-authentification récente ou une confirmation du mot de passe. Valider chaque scope demandé contre une allowlist côté serveur ; une requête de création ne doit jamais pouvoir inventer un scope ou élargir les droits du compte. Ne pas conserver les clés dans le `localStorage` d'un navigateur ni dans les journaux des outils clients.
 
 ### Scopes v1
 
@@ -125,6 +127,13 @@ Les clés sont gérées uniquement par une session web authentifiée et protég�
 | `jobs:write` | Soumettre de nouveaux traitements |
 
 Une clé ne reçoit que les scopes choisis lors de sa création. Les permissions ne sont jamais déduites du nom de la clé. Aucun scope `admin`, `users:read` ou accès inter-comptes ne doit exister en v1.
+
+
+### Stockage et migrations
+
+Les clés API sont liées à un utilisateur et doivent vivre dans la base des comptes, avec une clé étrangère vers `users` et suppression en cascade si un mécanisme de suppression de compte est ajouté. Les données d'idempotence appartiennent au registre des tâches. Prévoir des index sur `key_id`, `user_id`, `expires_at`, `revoked_at`, ainsi que sur les colonnes d'unicité de l'idempotence.
+
+Ajouter ces tables via des migrations SQLite versionnées et atomiques (`BEGIN IMMEDIATE`), pas uniquement par une accumulation de `CREATE TABLE IF NOT EXISTS` et de détection de colonnes. Une migration échouée doit faire échouer le démarrage sans lancer une application dans un schéma partiel. Prévoir une sauvegarde cohérente des fichiers SQLite et des fichiers de tâches avant toute migration en production ; utiliser l'API de sauvegarde SQLite ou arrêter l'application plutôt que copier uniquement le fichier principal lorsqu'un mode WAL est actif.
 
 ## 5. Contrat HTTP v1
 
@@ -180,36 +189,44 @@ Les états publics sont limités à `queued`, `running`, `packaging`, `completed
 
 - Liste et résultats paginés par curseur opaque ; pas de pagination par offset sur des jeux de données évolutifs.
 - Taille par défaut : 25 ; maximum : 100.
-- Ordre déterministe (date de création puis identifiant).
-- Le curseur est lié au propriétaire et au filtre, et ne donne aucun droit d'accès supplémentaire.
+- Ordre déterministe : tâches par `(created_at DESC, job_id DESC)`, résultats par `position ASC`.
+- Curseur opaque signé (HMAC) contenant la version, le propriétaire, le filtre, la position/tuple de tri et une expiration courte ; une rotation de la clé de signature invalide les anciens curseurs sans affecter l'autorisation.
+- Chaque page refait l'authentification et l'autorisation objet. Un curseur n'est jamais un jeton d'accès.
+- Pour les résultats, utiliser la table `job_results` existante avec `(job_id, position)` comme clé/index plutôt que renvoyer en bloc tous les résultats du job. Pour les tâches, utiliser un index composite correspondant à l'ordre de tri.
 - Les schémas de réponse sont explicites : ne jamais sérialiser directement un objet interne `Job` ou un `dict` de base de données.
 
 ## 6. Idempotence, concurrence et tâches asynchrones
 
 Pour éviter de lancer deux traitements lorsqu'un client réessaie après un timeout :
 
-- accepter `Idempotency-Key` sur `POST /api/v1/jobs` ;
-- limiter sa longueur et son alphabet ;
-- enregistrer une empreinte de la requête, le propriétaire, la clé d'idempotence, l'identifiant de tâche et l'expiration ;
-- même clé + même empreinte : renvoyer la tâche déjà créée ;
-- même clé + contenu/options différents : `409 idempotency_conflict` ;
-- durée de conservation proposée : 24 heures ;
-- l'opération de réservation et l'enregistrement doivent être atomiques.
+- accepter `Idempotency-Key` sur `POST /api/v1/jobs`, limitée par exemple à 255 caractères ASCII imprimables, sans caractères de contrôle ;
+- ne stocker que l'empreinte de cette valeur ; utiliser une contrainte unique sur `(user_id, key_id, idempotency_key_hash)` ;
+- réserver atomiquement une entrée `receiving` avant le parsing multipart ; une requête concurrente avec la même clé reçoit `409 idempotency_in_progress` et `Retry-After` ;
+- calculer ensuite une empreinte canonique côté serveur à partir des octets de chaque fichier (SHA-256), des noms normalisés et des options normalisées ; ne pas hacher le corps multipart brut, dont la boundary peut changer ;
+- même clé + même empreinte finalisée : renvoyer le job déjà créé, sans soumettre un deuxième traitement ;
+- même clé + empreinte différente : `409 idempotency_conflict` ;
+- si le client répète un upload terminé, le serveur doit quand même consommer et vérifier les octets reçus (dans un espace temporaire borné) pour comparer l'empreinte ; l'idempotence évite le traitement dupliqué, pas le coût réseau de la retransmission ;
+- supprimer/nettoyer les réservations abandonnées et les fichiers temporaires après crash ou expiration ; durée de conservation proposée : 24 heures ;
+- ne pas laisser une entrée `receiving` bloquée indéfiniment : associer un bail/lease et une récupération au démarrage.
 
-La clé d'idempotence ne remplace ni l'authentification ni les quotas. Une clé différente ne permet pas de contourner le plafond de tâches par compte.
+La clé d'idempotence ne remplace ni l'authentification ni les quotas. Une clé différente ne permet pas de contourner le plafond de tâches par compte. Une erreur de validation avant création du job doit libérer proprement la réservation, tandis qu'un crash doit permettre sa récupération sans lancer deux traitements.
 
-Le moteur actuel utilise un `ThreadPoolExecutor`, un `JobStore` avec état en mémoire et SQLite, ainsi que des verrous/compteurs en mémoire. Le déploiement Docker force actuellement `uvicorn --workers 1`. **Ne pas augmenter le nombre de workers** avant de déplacer la file, les réservations et les verrous dans un composant partagé et durable. À l'échelle supérieure, introduire une file persistante (par exemple Redis + worker dédié) avec reprise après crash et politique de retry contrôlée.
+Le moteur actuel utilise un `ThreadPoolExecutor`, un `JobStore` qui charge son registre en mémoire depuis SQLite, ainsi que des verrous/compteurs d'upload et des réservations en mémoire. Le déploiement Docker force actuellement `uvicorn --workers 1`. Le `JobStore` marque les jobs `queued`, `running` ou `packaging` comme interrompus (`failed`) lors du redémarrage : l'historique et les résultats déjà enregistrés persistent, mais le traitement n'est pas repris automatiquement. Les fichiers restent soumis à la rétention existante. **Ne pas augmenter le nombre de workers** avant de déplacer l'état vivant, les réservations, les limiteurs fournisseurs et la file dans des composants partagés et cohérents. À l'échelle supérieure, introduire un worker dédié et un broker réellement persistant (Redis configuré avec persistance et stratégie de reprise, ou une autre file durable), avec leases, accusés de réception, reprise après crash, arrêt gracieux et politique de retry contrôlée.
 
 ## 7. Sécurité des uploads
 
 Point critique : l'authentification et les limites doivent être appliquées **avant** que le framework ne parse le corps multipart.
 
-Pour la nouvelle route v1 :
-1. vérifier le format et la validité de la clé Bearer dans le middleware ASGI ;
-2. vérifier le scope `jobs:write` ;
-3. réserver un emplacement d'upload global et par compte ;
-4. contrôler `Content-Length` lorsqu'il est présent et limiter le flux réel, y compris les requêtes chunked ;
-5. seulement ensuite laisser FastAPI parser le multipart.
+Pour la nouvelle route v1, utiliser un middleware ASGI pur et testé pour les deux surfaces d'upload (web et API), plutôt que des contrôles dupliqués dépendant de l'ordre des middlewares :
+1. reconnaître exactement la méthode et la route ;
+2. vérifier la session + CSRF pour le navigateur, ou la clé Bearer + le scope `jobs:write` pour l'API ;
+3. appliquer un limiteur IP pré-authentification (notamment pour les clés inconnues) puis les limites clé/compte après authentification ;
+4. réserver un emplacement d'upload global et par compte ;
+5. contrôler `Content-Length` lorsqu'il est présent et limiter le flux réel, y compris les requêtes chunked ;
+6. plafonner aussi le nombre de fichiers, le nombre de champs multipart, la taille des champs, les en-têtes et le temps maximal d'envoi ;
+7. seulement ensuite laisser FastAPI parser le multipart.
+
+Un rejet en préflight doit être renvoyé avant de demander au framework de spouler le corps. La limite de flux reste obligatoire même si le reverse proxy et `Content-Length` imposent leurs propres plafonds.
 
 Réutiliser les contrôles d'archives existants et ajouter des tests de non-régression pour :
 - Zip Slip / traversal ;
@@ -220,7 +237,7 @@ Réutiliser les contrôles d'archives existants et ajouter des tests de non-rég
 - nom de fichier malformé ;
 - fermeture/nettoyage des fichiers temporaires sur toute erreur.
 
-Le type MIME fourni par le client n'est jamais une preuve que le fichier est sûr. Les limites s'appliquent aussi aux fichiers extraits et à l'archive finale.
+Le type MIME fourni par le client n'est jamais une preuve que le fichier est sûr. Les limites s'appliquent aussi aux fichiers extraits et à l'archive finale. Le traitement de fichiers audio non fiables doit avoir des budgets CPU/mémoire/temps par job ; pour une instance publiquement accessible, isoler le parseur et le moteur de traitement dans un processus worker séparé de l'API HTTP afin qu'un fichier pathologique ne puisse pas faire tomber le serveur web.
 
 ## 8. Rate limiting et quotas
 
@@ -228,13 +245,15 @@ Ne pas se contenter de limiter les connexions. Les routes v1 doivent avoir des b
 
 | Action | Limite initiale indicative |
 |---|---|
-| Authentification invalide | 10/minute par clé ID et IP |
+| Authentification invalide | Budget par IP/source et budget global, puis par clé ID quand elle est connue |
 | Lecture standard | 120/minute par clé |
 | Soumission de tâche | 5/minute par compte, en plus du plafond de tâches actives |
 | Upload simultané | Réutiliser les limites globales et par compte existantes |
 | Taille d'upload | Réutiliser `MAX_UPLOAD_BYTES` |
 | Taille extraite | Réutiliser `MAX_EXTRACTED_BYTES` |
 | Résultats | Page maximum de 100 éléments |
+
+Une simple limite par `(key_id, IP)` n'est pas suffisante : un attaquant peut générer un identifiant de clé différent à chaque tentative. Les échecs d'authentification doivent donc consommer un budget IP et un budget global indépendants de l'existence de la clé. Derrière un reverse proxy, le budget IP n'est fiable que si les proxies de confiance sont configurés explicitement.
 
 Ces valeurs sont des valeurs de départ à mesurer, pas des garanties de capacité. Les limites doivent être configurables, documentées et appliquées dans un stockage partagé si plusieurs processus/instances sont introduits. En cas de dépassement, renvoyer `429` et `Retry-After`.
 
@@ -267,11 +286,19 @@ Codes HTTP :
 - `503` capacité temporairement indisponible ;
 - `507` quota de stockage saturé.
 
-Chaque réponse reçoit un `X-Request-ID` généré côté serveur. Les logs structurés peuvent contenir : request-id, route, méthode, durée, code HTTP, ID de clé non secret, ID de compte pseudonymisé et ID de tâche. Ils ne doivent jamais contenir : clés, cookies, mots de passe, contenu des paroles, fichier audio, URL de téléchargement privée ou corps multipart.
+Chaque réponse reçoit un `X-Request-ID` généré côté serveur ; ne pas réutiliser aveuglément un identifiant fourni par le client et ne jamais permettre des caractères de contrôle dans les champs journalisés. Les logs structurés peuvent contenir : request-id, route (modèle de route, pas le chemin brut), méthode, durée, code HTTP, ID de clé non secret, ID de compte pseudonymisé et ID de tâche. Les métriques ne doivent pas utiliser les IDs de compte, de clé, de job, les noms de pistes ou les filenames comme labels à forte cardinalité. Ils ne doivent jamais contenir : clés, cookies, mots de passe, contenu des paroles, fichier audio, URL de téléchargement privée ou corps multipart.
 
-Produire un schéma OpenAPI uniquement pour la surface v1, avec les modèles de réponse publics et un exemple d'authentification Bearer. Exposer Swagger/ReDoc seulement si c'est explicitement activé et protégé selon le contexte de déploiement. La documentation doit être générée depuis les schémas réellement testés, pas maintenue comme une deuxième vérité.
+Produire un schéma OpenAPI dédié uniquement à la surface v1, idéalement depuis un routeur ou une sous-application isolée. Ne pas activer simplement `app.openapi_url` sur l'application principale : cela pourrait inclure les routes web internes. Publier un `/api/v1/openapi.json` construit depuis les seuls endpoints v1, avec les modèles publics et le schéma HTTP Bearer. Exposer Swagger/ReDoc seulement si c'est explicitement activé ; la documentation publique ne doit jamais inclure les routes internes non prévues. La documentation doit être générée depuis les schémas réellement testés, pas maintenue comme une deuxième vérité.
 
-## 10. CORS, TLS et reverse proxy
+## 10. Contrat d'authentification et réponses d'erreur
+
+- Une clé absente, invalide, expirée ou révoquée renvoie le même type de réponse `401`, sans détail qui facilite l'énumération ; ajouter `WWW-Authenticate: Bearer`.
+- Une clé valide mais sans scope renvoie `403` avec le scope manquant indiqué de manière maîtrisée dans `WWW-Authenticate` si utile.
+- Les endpoints privés n'acceptent pas les cookies web comme mécanisme de secours ; les endpoints de gestion de clés n'acceptent pas les Bearer tokens.
+- Les échecs de validation et exceptions internes sont convertis vers l'enveloppe d'erreur publique ; aucun `str(exc)`, traceback ou détail de chemin local ne doit sortir dans la réponse.
+- `404` masque de la même façon les tâches inexistantes et celles d'un autre propriétaire.
+
+## 11. CORS, TLS et reverse proxy
 
 - HTTPS obligatoire pour tout accès non local.
 - Conserver le bind local par défaut et le reverse proxy HTTPS recommandé.
@@ -281,7 +308,7 @@ Produire un schéma OpenAPI uniquement pour la surface v1, avec les modèles de 
 - Le reverse proxy doit imposer ses limites de taille, de timeout et de connexions ; les limites de l'application restent nécessaires.
 - Ne jamais publier le port applicatif directement sur Internet sans TLS et contrôle réseau.
 
-## 11. Confidentialité et fournisseurs externes
+## 12. Confidentialité et fournisseurs externes
 
 - Conserver le principe actuel : les fichiers audio restent sur l'instance ; seules les métadonnées strictement nécessaires sont transmises aux fournisseurs.
 - Ne pas journaliser ni envoyer les paroles complètes à un système d'analytics.
@@ -289,7 +316,7 @@ Produire un schéma OpenAPI uniquement pour la surface v1, avec les modèles de 
 - Vérifier les conditions, quotas, règles d'attribution, conservation et redistribution de LRCLIB, LyricsDB, Lyrics.ovh et MusicBrainz avant d'augmenter le trafic ou de proposer une API multi-client.
 - Afficher les sources dans les résultats lorsque c'est pertinent et conserver une politique de cache/expiration documentée.
 
-## 12. Plan de livraison
+## 13. Plan de livraison
 
 ### Phase 0 — tests et contrats
 - figer les schémas v1, scopes, codes d'erreur et limites ;
@@ -322,7 +349,7 @@ Produire un schéma OpenAPI uniquement pour la surface v1, avec les modèles de 
 - stratégie de reprise, retries et arrêt propre ;
 - webhooks signés uniquement après validation SSRF, signature HMAC, anti-rejeu et politique de retry.
 
-## 13. Critères d'acceptation v1
+## 14. Critères d'acceptation v1
 
 La v1 n'est pas prête tant que :
 - une clé expirée/révoquée est refusée immédiatement ;
