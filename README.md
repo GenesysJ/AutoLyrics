@@ -188,12 +188,13 @@ Cette route est une interface de service à service, pas une API publique de rec
 
 ## API développeur (en préparation)
 
-Une API développeur versionnée sous `/api/v1` est en cours de conception. Les routes `/api/*` actuellement présentes servent principalement l'interface web et **ne constituent pas encore un contrat public stable** pour les intégrations externes.
-
+- [**Référence des routes HTTP actuellement disponibles**](docs/API_REFERENCE.md) : endpoints réels, méthodes, authentification, paramètres, exemples curl, réponses et erreurs.
 - [Architecture proposée de l'API v1](docs/API_V1_ARCHITECTURE.md)
 - [Revue de sécurité et critères de validation](docs/SECURITY_REVIEW_API.md)
 
-Tant que l'API v1 n'est pas implémentée et publiée, les intégrations tierces ne doivent pas dépendre de ces routes internes.
+Une API développeur versionnée sous `/api/v1` est en cours de conception. Les routes `/api/*` actuellement présentes servent principalement l'interface web et **ne constituent pas encore un contrat public stable** pour les intégrations externes. La route `POST /api/v1/library/enrich` est une intégration interne dédiée aux services de confiance ; elle ne représente pas l'API développeur générale.
+
+Tant que l'API développeur v1 n'est pas implémentée et publiée, les intégrations tierces ne doivent pas dépendre des routes internes de l'interface web.
 
 ## Sécurité et confidentialité
 
@@ -222,6 +223,6 @@ node --check autolyrics/web/static/app.js
 node --check autolyrics/web/static/auth.js
 ```
 
-Sous Windows PowerShell, active l'environnement avec `.venv\\Scripts\\Activate.ps1`.
+Sous Windows PowerShell, active l'environnement avec `.venv\Scripts\Activate.ps1`.
 
 La CI exécute les contrôles de qualité et les tests sous Python 3.12 et 3.13, puis construit l'image Docker.
