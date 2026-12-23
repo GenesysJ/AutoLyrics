@@ -191,6 +191,7 @@ Les états publics sont limités à `queued`, `running`, `packaging`, `completed
 - Taille par défaut : 25 ; maximum : 100.
 - Ordre déterministe : tâches par `(created_at DESC, job_id DESC)`, résultats par `position ASC`.
 - Curseur opaque signé (HMAC) contenant la version, le propriétaire, le filtre, la position/tuple de tri et une expiration courte ; une rotation de la clé de signature invalide les anciens curseurs sans affecter l'autorisation.
+- Utiliser un secret de signature dédié, aléatoire et configurable (par exemple `API_CURSOR_SIGNING_KEY`), distinct des secrets des clés API et des sessions ; ne jamais dériver les curseurs d'une clé client. Refuser les curseurs expirés, altérés ou d'un autre compte.
 - Chaque page refait l'authentification et l'autorisation objet. Un curseur n'est jamais un jeton d'accès.
 - Pour les résultats, utiliser la table `job_results` existante avec `(job_id, position)` comme clé/index plutôt que renvoyer en bloc tous les résultats du job. Pour les tâches, utiliser un index composite correspondant à l'ordre de tri.
 - Les schémas de réponse sont explicites : ne jamais sérialiser directement un objet interne `Job` ou un `dict` de base de données.
