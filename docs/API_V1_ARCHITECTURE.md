@@ -139,7 +139,7 @@ Ajouter ces tables via des migrations SQLite versionnées et atomiques (`BEGIN I
 
 Préfixe : `/api/v1`.
 
-Toutes les routes privées exigent une clé Bearer et le scope indiqué. Pas de fallback silencieux vers les cookies de session.
+Toutes les routes privées exigent une clé Bearer et le scope indiqué. Pas de fallback silencieux vers les cookies de session. Les changements compatibles (nouveaux champs optionnels, nouvelles routes) peuvent être ajoutés en v1 ; tout changement cassant exige une nouvelle version majeure et une période de dépréciation annoncée. Lorsqu'une route est dépréciée, publier une date de retrait et les en-têtes `Deprecation` / `Sunset` lorsque cela s'applique.
 
 | Méthode et route | Scope | Comportement |
 |---|---|---|
@@ -201,7 +201,7 @@ Les états publics sont limités à `queued`, `running`, `packaging`, `completed
 Pour éviter de lancer deux traitements lorsqu'un client réessaie après un timeout :
 
 - accepter `Idempotency-Key` sur `POST /api/v1/jobs`, limitée par exemple à 255 caractères ASCII imprimables, sans caractères de contrôle ;
-- ne stocker que l'empreinte de cette valeur ; utiliser une contrainte unique sur `(user_id, key_id, idempotency_key_hash)` ;
+- ne stocker que l'empreinte de cette valeur ; utiliser une contrainte unique sur `(user_id, idempotency_key_hash)` afin que la rotation d'une clé API ne permette pas de relancer accidentellement le même job ;
 - réserver atomiquement une entrée `receiving` avant le parsing multipart ; une requête concurrente avec la même clé reçoit `409 idempotency_in_progress` et `Retry-After` ;
 - calculer ensuite une empreinte canonique côté serveur à partir des octets de chaque fichier (SHA-256), des noms normalisés et des options normalisées ; ne pas hacher le corps multipart brut, dont la boundary peut changer ;
 - même clé + même empreinte finalisée : renvoyer le job déjà créé, sans soumettre un deuxième traitement ;
@@ -247,7 +247,7 @@ Ne pas se contenter de limiter les connexions. Les routes v1 doivent avoir des b
 | Action | Limite initiale indicative |
 |---|---|
 | Authentification invalide | Budget par IP/source et budget global, puis par clé ID quand elle est connue |
-| Lecture standard | 120/minute par clé |
+| Lecture standard | 120/minute par clé, avec un plafond combiné par compte |
 | Soumission de tâche | 5/minute par compte, en plus du plafond de tâches actives |
 | Upload simultané | Réutiliser les limites globales et par compte existantes |
 | Taille d'upload | Réutiliser `MAX_UPLOAD_BYTES` |
