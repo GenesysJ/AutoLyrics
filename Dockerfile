@@ -18,7 +18,10 @@ RUN pip install --no-cache-dir . \
     && mkdir -p /data/jobs /data/tmp \
     && chown -R 10001:10001 /app /data
 
+ARG APP_VERSION=2.4.0
 LABEL org.opencontainers.image.title="AutoLyrics" \
+      org.opencontainers.image.description="Self-hosted multi-user lyrics tagging application" \
+      org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.source="https://github.com/GenesysJ/AutoLyrics" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 
