@@ -32,6 +32,17 @@ docker compose up -d --build
 
 Ouvre ensuite [http://localhost:8000](http://localhost:8000) depuis la machine qui héberge AutoLyrics. Crée ton compte depuis la page de connexion.
 
+## Image Docker publiée (GHCR)
+
+Les images sont publiées sur [GitHub Container Registry](https://github.com/GenesysJ/AutoLyrics/pkgs/container/autolyrics). Après avoir configuré ton fichier `.env`, tu peux utiliser l'image publiée au lieu de reconstruire localement :
+
+```bash
+docker compose pull
+docker compose up -d --no-build
+```
+
+Pour épingler une version précise, définis `AUTOLYRICS_IMAGE_TAG=1.2.3` dans `.env`. Les instructions de publication sont dans [RELEASING.md](RELEASING.md).
+
 Pour consulter les logs :
 
 ```bash
