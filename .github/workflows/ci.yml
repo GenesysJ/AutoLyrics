@@ -5,10 +5,9 @@ on:
     branches:
       - main
       - "hardening/**"
-    tags:
-      - "v*"
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -30,6 +29,8 @@ jobs:
     steps:
       - name: Récupérer le dépôt
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Installer Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -65,12 +66,55 @@ jobs:
           pip-audit --skip-editable
 
   docker:
-    name: Construction de l'image Docker
+    name: Construction et test de l'image Docker
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Récupérer le dépôt
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Construire l'image
-        run: docker build --tag autolyrics:ci .
+        run: docker build --pull --build-arg APP_VERSION=ci -t autolyrics:ci .
+
+      - name: Tester le conteneur en conditions proches de la production
+        run: |
+          docker run -d --name autolyrics-ci \
+            --read-only \
+            --tmpfs /data:rw,noexec,nosuid,size=128m,uid=10001,gid=10001 \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --memory 1g \
+            --cpus 1 \
+            --pids-limit 128 \
+            -p 127.0.0.1:18080:8000 \
+            autolyrics:ci
+          trap 'docker rm --force autolyrics-ci >/dev/null 2>&1 || true' EXIT
+
+          healthy=false
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18080/health; then
+              healthy=true
+              break
+            fi
+            if [ "$(docker inspect --format='{{.State.Running}}' autolyrics-ci)" != "true" ]; then
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$healthy" != "true" ]; then
+            echo "AutoLyrics did not become healthy. Container logs:"
+            docker logs autolyrics-ci || true
+            docker inspect --format='State={{.State.Status}} ExitCode={{.State.ExitCode}} Error={{.State.Error}}' autolyrics-ci || true
+            exit 1
+          fi
+
+          curl --fail --silent --show-error http://127.0.0.1:18080/health
+          test "$(docker inspect --format='{{.Config.User}}' autolyrics-ci)" = "10001:10001"
+          docker exec autolyrics-ci python -c "from pathlib import Path; assert Path('/data/accounts.sqlite3').exists()"
+
+      - name: Valider Docker Compose
+        run: docker compose config --quiet

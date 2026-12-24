@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: autolyrics:local
+    image: ghcr.io/genesysj/autolyrics:${AUTOLYRICS_IMAGE_TAG:-latest}
     container_name: autolyrics
     init: true
     restart: unless-stopped
